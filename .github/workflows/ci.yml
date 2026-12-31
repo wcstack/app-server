@@ -46,9 +46,21 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: npm run lint
       - run: npm run typecheck
+      # what speaks like the storages of the clouds
+      - run: |
+          mkdir -p /tmp/s3/bucket /tmp/gcs/bucket
+          docker run -d --network host -v /tmp/s3:/s3 --entrypoint versitygw versity/versitygw:v1.12.0 --access test --secret testsecret --region us-east-1 --port 127.0.0.1:4711 posix /s3
+          docker run -d --network host -v /tmp/gcs:/gcs --entrypoint /bin/fake-gcs-server fsouza/fake-gcs-server:1.56.1 -scheme http -host 127.0.0.1 -port 4713 -filesystem-root /gcs -public-host 127.0.0.1:4713
+          docker run -d --network host mcr.microsoft.com/azure-storage/azurite:3.38.0 azurite-blob --blobHost 127.0.0.1 --blobPort 4715 --skipApiVersionCheck --disableTelemetry
+          for p in 4711 4713 4715; do timeout 60 bash -c "until (echo > /dev/tcp/127.0.0.1/$p) 2> /dev/null; do sleep 0.5; done"; done
       - run: npm run test:coverage
         env:
           DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
+          S3_AT: http://127.0.0.1:4711
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: testsecret
+          GCS_AT: 127.0.0.1:4713
+          AZURE_AT: http://127.0.0.1:4715
 
   # the examples in a real browser, on each runtime
   e2e:
@@ -74,7 +86,15 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build
+      # what speaks like the storages of the clouds
+      - run: |
+          mkdir -p /tmp/s3/bucket /tmp/gcs/bucket
+          docker run -d --network host -v /tmp/s3:/s3 --entrypoint versitygw versity/versitygw:v1.12.0 --access test --secret testsecret --region us-east-1 --port 127.0.0.1:4711 posix /s3
+          for p in 4711; do timeout 60 bash -c "until (echo > /dev/tcp/127.0.0.1/$p) 2> /dev/null; do sleep 0.5; done"; done
       - run: npm run test:e2e
         env:
           RUNTIMES: node,bun,deno
           DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
+          S3_AT: http://127.0.0.1:4711
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: testsecret

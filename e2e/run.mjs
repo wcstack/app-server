@@ -1,5 +1,5 @@
 // The three examples as their users have them: `wcs-app-server`, and a real browser. RUNTIMES=node,bun,deno (node); NODE_BIN, BUN and
-// DENO name the programs; with DATABASE_URL (PostgreSQL) one app runs on several servers, too; CHROMIUM a browser that is not Playwright's own. Run it after `npm run build`.
+// DENO name the programs; with DATABASE_URL (PostgreSQL) one app runs on several servers, too, and with S3_AT (an S3, see README) one keeps its files there; CHROMIUM a browser that is not Playwright's own. Run it after `npm run build`.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -207,22 +207,57 @@ const apps = {
 };
 const only = process.env.APPS?.split(",") ?? Object.keys(apps);
 let failed = 0;
+/** A schema of its own in the database: its address, and what the end of it takes. */
+async function database(name) {
+  const at = new URL(process.env.DATABASE_URL);
+  at.searchParams.set("options", `-c search_path=${name}`);
+  const db = new pg.Client(at.href);
+  await db.connect();
+  await db.query(`CREATE SCHEMA ${name}`);
+  return {
+    db,
+    url: at.href,
+    async end() {
+      await db.query(`DROP SCHEMA ${name} CASCADE`);
+      await db.end();
+    },
+  };
+}
+const change = (dir, ...pairs) => {
+  const file = join(dir, "server.html");
+  let html = readFileSync(file, "utf8");
+  for (const [from, to] of pairs) {
+    assert.ok(html.includes(from), from);
+    html = html.replaceAll(from, to);
+  }
+  writeFileSync(file, html);
+};
+/** The board with its list of files in PostgreSQL, and the files in a bucket. */
+async function bucket(runtime) {
+  const { url, end } = await database(`e2e_${process.pid}_${runtime}`),
+    server = new Server(runtime, "board", { DATABASE_URL: url, FILES_BUCKET: `s3://bucket/e2e/${process.pid}/${runtime}?region=us-east-1&endpoint=${process.env.S3_AT}` }, "bucket"),
+    from = Date.now();
+  try {
+    change(server.dir, ['src="./access.js"', 'src="./access.js" instances="one"'], ['path="./data/{room}/files"', 'bucket-env="FILES_BUCKET" url-env="DATABASE_URL" table="file"']);
+    assert.deepEqual(await apps.board(server), []);
+    assert.equal(await server.stop(), 0);
+    assert.doesNotMatch(server.said, /Error|postgres(ql)?:|s3:/);
+    console.log(`ok   ${runtime} board with a bucket ${Date.now() - from} ms`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${runtime} board with a bucket: ${e.stack}\n${server.said ?? ""}`);
+    await server.stop();
+  } finally {
+    await end();
+  }
+}
 /** The cart with its two tags on PostgreSQL, on three servers at once: one browser has a page of each. */
 async function many() {
-  const schema = `e2e_${process.pid}`,
-    at = new URL(process.env.DATABASE_URL);
-  at.searchParams.set("options", `-c search_path=${schema}`);
-  const db = new pg.Client(at.href),
+  const { db, url, end } = await database(`e2e_${process.pid}`),
     from = Date.now(),
-    servers = [0, 1, 2].map((i) => new Server(runtimes[i % runtimes.length], "cart", { COUPON: "", DATABASE_URL: at.href }, `cart-${i}`));
-  await db.connect();
+    servers = [0, 1, 2].map((i) => new Server(runtimes[i % runtimes.length], "cart", { COUPON: "", DATABASE_URL: url }, `cart-${i}`));
   try {
-    await db.query(`CREATE SCHEMA ${schema}`);
-    for (const { dir } of servers) {
-      const file = join(dir, "server.html"),
-        html = readFileSync(file, "utf8").replace('path="./data/session.db"', 'url-env="DATABASE_URL" table="cart_session"').replaceAll("wcs-server-sqlite", "wcs-server-postgres").replace('path="./data/orders.db"', 'url-env="DATABASE_URL"');
-      writeFileSync(file, html);
-    }
+    for (const { dir } of servers) change(dir, ['path="./data/session.db"', 'url-env="DATABASE_URL" table="cart_session"'], ["wcs-server-sqlite", "wcs-server-postgres"], ['path="./data/orders.db"', 'url-env="DATABASE_URL"']);
     // the tables are the user's to make: `start` says what is missing, `sql` prints it
     const no = servers[0].run("start");
     assert.notEqual(no.code, 0);
@@ -264,8 +299,7 @@ async function many() {
     console.log(`FAIL several servers: ${e.stack}\n${servers.map((s) => s.said ?? "").join("---\n")}`);
     await Promise.all(servers.map((s) => s.stop()));
   } finally {
-    await db.query(`DROP SCHEMA ${schema} CASCADE`);
-    await db.end();
+    await end();
   }
 }
 const one = async (runtime, name) => {
@@ -288,7 +322,7 @@ const one = async (runtime, name) => {
   }
 };
 try {
-  await Promise.all([...runtimes.flatMap((r) => only.map((n) => one(r, n))), ...(process.env.DATABASE_URL ? [many()] : [])]);
+  await Promise.all([...runtimes.flatMap((r) => only.map((n) => one(r, n))), ...(process.env.DATABASE_URL ? [many(), ...(process.env.S3_AT ? runtimes.map(bucket) : [])] : [])]);
 } finally {
   await browser.close();
   rmSync(base, { recursive: true, force: true });

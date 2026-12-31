@@ -63,7 +63,7 @@ export function readMarkup(html: string, components: Readonly<Record<string, Kin
   for (const n of nodes) {
     const tag: string = n.tagName;
     const { "data-wcs": text = "", ...attrs } = Object.fromEntries(n.attrs.map((a: any) => [a.name, a.value])) as Attrs;
-    const as = attrs["url-env"] !== undefined && Object.hasOwn(components, `${tag}[url-env]`) ? `${tag}[url-env]` : tag,
+    const as = Object.keys(attrs).map((a) => `${tag}[${a}]`).find((k) => Object.hasOwn(components, k)) ?? tag,
       Kind = Object.hasOwn(components, as) ? components[as] : undefined,
       names = own.get(tag) ?? Kind?.attributes ?? wrong(`<${tag}> is not a server component`);
     // (a `readonly` misspelt would be a file anyone writes; and a tag that was not closed would be lost)

@@ -1,5 +1,5 @@
 import { type Attrs, amount, DAY, declare, type Here, NAME, refused, stale, type Where } from "../base.js";
-import { columnsAt, indexesAt, isKey, type Link, Shared } from "./links.js";
+import { type Link, ownTable, Shared } from "./links.js";
 import { reviving } from "./session.js";
 
 interface Options {
@@ -27,15 +27,16 @@ export class PostgresSession extends Shared {
     if (!NAME.test(table)) no(`"${table}" is not a name: another app in this database has its own`);
     return { link: where.links.of(env, no), table, keep: (amount(days, 30, no, "days") * DAY) / 1000, max: amount(max, 262_144, no, "max"), no };
   }
-  static async sql(attrs: Attrs, where: Where): Promise<string[]> {
-    const { link, table, no } = PostgresSession.check(attrs, where),
-      [has, indexes] = await Promise.all([columnsAt(link, table), indexesAt(link, table)]);
-    if (!has.length)
-      return [`CREATE TABLE "${table}" (id text not null, name text not null, value text not null, used timestamptz not null, PRIMARY KEY (id, name))`, `CREATE INDEX "${table}_used" ON "${table}" (used)`];
-    const is = has.map((h) => `${h.name} ${h.type}`).join(", ");
-    if (is !== "id text, name text, value text, used timestamp with time zone") no(`this table is something else (${is}): give another name`);
-    if (!isKey(["id", "name"], has, indexes)) no("this table has no key (id, name): two servers would each have a row of their own");
-    return [];
+  static sql(attrs: Attrs, where: Where): Promise<string[]> {
+    const { link, table, no } = PostgresSession.check(attrs, where);
+    return ownTable(
+      link,
+      table,
+      "id text, name text, value text, used timestamp with time zone",
+      ["id", "name"],
+      [`CREATE TABLE "${table}" (id text not null, name text not null, value text not null, used timestamptz not null, PRIMARY KEY (id, name))`, `CREATE INDEX "${table}_used" ON "${table}" (used)`],
+      no,
+    );
   }
   static async start(attrs: Attrs, where: Where): Promise<void> {
     const { link, table, keep, no } = PostgresSession.check(attrs, where),
