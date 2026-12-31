@@ -2,8 +2,10 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { type App, type AppOptions, createApp, sqlOf } from "./app.js";
+import { type AppOptions, sqlOf } from "./app.js";
+import { components } from "./components/index.js";
 import { filesOf } from "./files.js";
+import { readMarkup } from "./markup.js";
 
 /** Where it listens: this machine only, unless HOST says so (0.0.0.0 in a container). */
 export const PORT = +(process.env.PORT ?? 3000);
@@ -24,9 +26,14 @@ export function optionsOf(dir: string, develop: boolean): AppOptions {
   dir = realpathSync(resolve(dir));
   const text = (name: string): string => readFileSync(join(dir, name), "utf8"),
     server = text("server.html"),
-    src = /<wcs-state\b[^>]*?\ssrc="([^"]+)"/.exec(server)?.[1],
-    only = new Map([["/wcs-client.js", fileURLToPath(new URL("./client.js", import.meta.url))]]);
-  if (src) only.set(new URL(src, "http://localhost/").pathname, join(dir, src));
+    { state } = readMarkup(server, components),
+    only = new Map([
+      ["/wcs-client.js", fileURLToPath(new URL("./client.js", import.meta.url))],
+      [decodeURIComponent(new URL(state, "http://localhost/").pathname), join(dir, state)],
+    ]);
+  // (nothing else of the app's directory is sent)
+  const more = /^\s*(?:import\b\s*["'{*\w]|export\b[^"'`;]*\bfrom\s*["'])[^\n]*/m.exec(text(state));
+  if (more) throw new Error(`${state}: a page cannot have what it imports, it is one file: ${more[0].trim()}`);
   return {
     server,
     index: text("index.html"),
@@ -39,15 +46,18 @@ export function optionsOf(dir: string, develop: boolean): AppOptions {
     recheck: +(process.env.RECHECK ?? 5000),
   };
 }
-export const openApp = (dir: string, develop: boolean): Promise<App> => createApp(optionsOf(dir, develop));
 /** The SQL that the app's tables still need. */
 export async function printSql(dir: string): Promise<void> {
   for (const { path, sql } of await sqlOf(optionsOf(dir, false))) console.info(`-- ${path}\n${sql.map((q) => `${q};\n`).join("") || "-- (nothing)\n"}`);
 }
 /** SIGTERM: a cloud takes this server away in some seconds (10 at Cloud Run, 30 at ECS and Azure). */
 export function untilEnd(end: () => Promise<unknown>): void {
+  let ending = false;
+  // (Ctrl+C comes twice, from the terminal and from cli.ts: with no listener left the second would cut the ending short)
   for (const s of ["SIGTERM", "SIGINT"] as const)
-    process.once(s, () => {
+    process.on(s, () => {
+      if (ending) return;
+      ending = true;
       end()
         .catch((e) => console.error(e))
         .finally(() => process.exit(0));

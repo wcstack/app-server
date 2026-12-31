@@ -19,9 +19,23 @@ export interface Markup {
   signIn: string | undefined;
   unsaved: string[];
   parts: Part[];
+  addresses: Addresses;
 }
 /** Addresses of this server's own. */
 const TAKEN = ["/", "/wcs-state", "/wcs-health", "/wcs-client.js"];
+/**
+ * The addresses there are. `door`: what comes after it is its own, too. False: it is not one (`/hooks/orders`), or another has it.
+ */
+export class Addresses {
+  private readonly all = new Map<string, boolean>(TAKEN.map((p) => [p, false]));
+  add(path: string, door: boolean): boolean {
+    const first = `/${path.split("/")[1]}`;
+    if (!(door ? /^\/[\w-]+$/ : /^\/[\w-]+(\/[\w-]+)*$/).test(path) || this.all.has(path) || this.all.get(first)) return false;
+    if (door && [...this.all.keys()].some((p) => p.startsWith(`${path}/`))) return false;
+    this.all.set(path, door);
+    return true;
+  }
+}
 
 const wrong = (why: string): never => {
   throw new Error(`server.html: ${why}`);
@@ -52,6 +66,7 @@ export function readMarkup(html: string, components: Readonly<Record<string, Kin
     // (a `readonly` misspelt would be a file anyone writes; and a tag that was not closed would be lost)
     for (const a of Object.keys(attrs)) if (!names.includes(a)) wrong(`<${tag}> has no "${a}"`);
     if (n.childNodes.some((c: any) => c.tagName)) wrong(`<${tag}> has another tag in it: </${tag}> is missing`);
+    if (Kind && !text.trim()) wrong(`<${tag}> has no data-wcs: it is not bound to anything`);
     if (Kind) parts.push({ tag, attrs, Kind, text, bound: boundOf(tag, text) });
     else found.push([tag, attrs]);
   }
@@ -61,19 +76,16 @@ export function readMarkup(html: string, components: Readonly<Record<string, Kin
   };
   const state = one("wcs-state", "the page's own state file"),
     access = one("wcs-server-access", "what can come in, and from whom");
-  const doors = new Set<string>();
-  for (const { tag, attrs, Kind } of parts) {
-    const at = Kind.door && attrs[Kind.door];
-    if (at === undefined) continue;
-    if (!/^\/[\w-]+$/.test(at) || TAKEN.includes(at) || doors.has(at)) wrong(`<${tag} ${Kind.door}="${at}">: an address of its own, like /files`);
-    doors.add(at);
-  }
+  const addresses = new Addresses();
+  for (const { tag, attrs, Kind } of parts)
+    if (Kind.attributes.includes("url") && !addresses.add(attrs.url ?? "", !!Kind.door))
+      wrong(`<${tag} url="${attrs.url ?? ""}">: an address of its own, like ${Kind.door ? "/files" : "/hooks/orders"}`);
   return {
     state: state.src!,
     access: access.src!,
     signIn: access["sign-in"],
     unsaved: (access.unsaved ?? "").split(",").map((p) => p.trim()).filter(Boolean),
     parts,
+    addresses,
   };
 }
-export const isTaken = (path: string): boolean => TAKEN.includes(path);

@@ -1,4 +1,4 @@
-import { lstatSync, statSync } from "node:fs";
+import { existsSync, lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type Attrs, empty, type Here, type Where } from "../base.js";
 import { place } from "../place.js";
@@ -16,13 +16,18 @@ export class Directory extends Listed {
         throw new Error(`<wcs-server-directory path="${attrs.path}">: ${why}`);
       },
       dir = place(attrs.path, where, where.room, true, no);
-    if (!attrs.url) no("url=");
     if (!attrs.path!.includes("{room}") && !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) no("not a directory");
     return listing("wcs-server-directory", dir, attrs, no);
   }
+  /** A room for which nobody made a directory has no files. */
+  private readonly mayLack: boolean;
   constructor(attrs: Attrs, where: Here) {
     super(Directory.check(attrs, where));
+    this.mayLack = attrs.path!.includes("{room}");
     this.watch();
+  }
+  protected override names(): string[] {
+    return this.mayLack && !existsSync(this.o.dir) ? [] : super.names();
   }
   protected async take(): Promise<Response> {
     return empty(405);

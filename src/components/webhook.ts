@@ -16,7 +16,6 @@ export class Webhook extends Component {
       throw new Error(`<wcs-server-webhook url="${url}">: ${why}`);
     };
     if (where.room !== null) no("not with rooms yet");
-    if (!/^\/[\w-]+(\/[\w-]+)*$/.test(url)) no("url= is an address of its own, like /hooks/orders");
     const token = process.env[env] || no(`token-env= names the variable with the token, and the environment has no "${env}"`),
       of: any = Object.hasOwn(where.receive, shape) ? where.receive[shape] : no(`access.js has no receive.${shape}`);
     return { url, token, read: receiver(of) };
@@ -25,7 +24,6 @@ export class Webhook extends Component {
     super();
     const { url, token, read } = Webhook.check(attrs, where),
       want = Buffer.from(`Bearer ${token}`);
-    if (where.routes.has(url)) throw new Error(`<wcs-server-webhook url="${url}">: another one has this address`);
     where.routes.set(url, async (req) => {
       const got = Buffer.from(req.headers.get("authorization") ?? "");
       if (req.method !== "POST") return empty(405);

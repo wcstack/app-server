@@ -3,10 +3,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { WebSocket } from "ws";
 
 const root = fileURLToPath(new URL("..", import.meta.url)),
   cli = join(root, "dist/cli.js"),
@@ -48,7 +50,7 @@ class Server {
   }
   async start(command) {
     this.said = "";
-    this.child = spawn(programs[this.runtime][0], this.args(command), { env: this.env, stdio: ["ignore", "pipe", "pipe"] });
+    this.child = spawn(programs[this.runtime][0], this.args(command), { env: this.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     this.over = new Promise((ok) => this.child.once("exit", ok));
     for (const s of [this.child.stdout, this.child.stderr]) s.on("data", (d) => (this.said += d));
     await until(`${this.runtime} ${this.dir} to serve`, async () => {
@@ -56,8 +58,9 @@ class Server {
       return (await fetch(`${this.at}/wcs-health`).catch(() => null))?.ok;
     });
   }
-  async stop() {
-    this.child?.kill("SIGTERM");
+  /** As a cloud does it; or as Ctrl+C in a terminal, which every process of the group gets. */
+  async stop(signal = "SIGTERM") {
+    if (this.child && this.child.exitCode === null) process.kill(signal === "SIGINT" ? -this.child.pid : this.child.pid, signal);
     return this.over;
   }
 }
@@ -71,6 +74,23 @@ async function person(server, path = "/", context) {
   page.on("console", (m) => m.type() === "error" && !m.location().url.endsWith("/favicon.ico") && wrong.push(m.text()));
   await page.goto(server.at + path);
   return { page, context, wrong, text: (s) => page.locator(s).allTextContents(), live: () => until(`${path} to be connected`, async () => (await page.locator("#sync").textContent()) === "live") };
+}
+/** A file that comes in two halves. */
+function sending(server) {
+  let ok;
+  const begun = new Promise((r) => (ok = r)),
+    all = Buffer.from('--x\r\nContent-Disposition: form-data; name="file"; filename="late.txt"\r\n\r\nlate\r\n--x--\r\n');
+  const answer = (async () => {
+    const cookie = (await fetch(`${server.at}/sign-in`, { method: "POST", redirect: "manual", body: new URLSearchParams({ name: "ann" }), headers: { origin: server.at } })).headers.get("set-cookie").split(";")[0];
+    return new Promise((done, no) => {
+      const req = http.request(`${server.at}/files`, { method: "POST", headers: { cookie, origin: server.at, "content-type": "multipart/form-data; boundary=x", "content-length": all.length } }, (res) => done(res.resume().statusCode));
+      req.on("error", no);
+      req.write(all.subarray(0, 50));
+      setTimeout(ok, 200);
+      setTimeout(() => req.end(all.subarray(50)), 700);
+    });
+  })();
+  return { begun, answer };
 }
 const values = (page, s) => page.locator(s).evaluateAll((all) => all.map((e) => e.value));
 
@@ -94,6 +114,11 @@ const apps = {
     const hook = await fetch(`${server.at}/hooks/todo`, { method: "POST", body: '{"title":"from outside"}', headers: { authorization: "Bearer T0KEN" } });
     assert.equal(hook.status, 204);
     await until("what came from outside", async () => (await values(a.page, "input.title")).includes("from outside"));
+    // more at once than any page says: the connection ends, and nobody else notices
+    const big = new WebSocket(`ws://localhost:${server.port}/wcs-state`, { origin: server.at });
+    big.on("open", () => big.send("x".repeat(2 << 20)));
+    big.on("error", () => {});
+    assert.equal(await new Promise((ok) => big.once("close", ok)), 1009);
     // the server goes away and comes back, now with `start`: the pages go on by themselves
     assert.equal(await server.stop(), 0);
     await until("to see that it is away", async () => (await a.text("#sync"))[0] !== "live");
@@ -186,7 +211,12 @@ const one = async (runtime, name) => {
     from = Date.now();
   try {
     assert.deepEqual(await apps[name](server), []);
-    assert.equal(await server.stop(), 0);
+    // what is under way when it is told to end is done
+    const slow = name === "board" && sending(server);
+    if (slow) await slow.begun;
+    const over = server.stop("SIGINT");
+    if (slow) assert.equal(await slow.answer, 201);
+    assert.equal(await over, 0);
     assert.doesNotMatch(server.said, /Error/);
     console.log(`ok   ${runtime} ${name} ${Date.now() - from} ms`);
   } catch (e) {

@@ -1,6 +1,7 @@
 /** Deno: Deno.serve, which has the sockets too. */
+import { Socket } from "@wcstack/sync";
 import type { App } from "../app.js";
-import { BEAT, HOST, PORT, untilEnd } from "../open.js";
+import { BEAT, FRAME, HOST, PORT, untilEnd } from "../open.js";
 
 declare const Deno: any;
 export async function run(app: App): Promise<void> {
@@ -14,12 +15,17 @@ export async function run(app: App): Promise<void> {
     // (not readable after the upgrade)
     const kept = new Request(req.url, { headers: [...req.headers] }),
       { socket, response } = Deno.upgradeWebSocket(req, { idleTimeout: BEAT / 1000 });
-    socket.onopen = () => app.connect(kept, socket).catch(failed);
+    const wrapped = new Socket({ send: (s) => socket.send(s), close: (code) => socket.close(code), waiting: () => socket.bufferedAmount });
+    socket.onopen = () => app.connect(kept, wrapped).catch(failed);
+    // (the other runtimes have a limit for it)
+    socket.onmessage = (e: MessageEvent) => ((e.data.length ?? e.data.size ?? e.data.byteLength) > FRAME ? socket.close(1009) : wrapped.received(e.data));
+    socket.onclose = () => wrapped.closed();
+    socket.onerror = () => {};
     return response;
   });
   untilEnd(async () => {
-    const over = server.shutdown();
+    // (its shutdown cuts what is under way, so it comes last)
     await app.end();
-    await Promise.race([over, new Promise((ok) => setTimeout(ok, 500))]);
+    await Promise.race([server.shutdown(), new Promise((ok) => setTimeout(ok, 500))]);
   });
 }

@@ -3,7 +3,7 @@ import { closeSync, constants, createReadStream, existsSync, fstatSync, readdirS
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { User } from "@wcstack/sync";
-import { type Attrs, amount, Component, empty } from "../base.js";
+import { type Attrs, amount, Component, declare, empty } from "../base.js";
 import { openHere } from "../place.js";
 import { accepted, headerType, isWhat } from "./names.js";
 
@@ -14,7 +14,7 @@ export interface Row {
   size: number;
   /** When it came (ms since 1970). */
   at: number;
-  owner: string | null;
+  owner: string | number | null;
 }
 export interface Listing {
   tag: string;
@@ -29,12 +29,8 @@ export function listing(tag: string, dir: string, { accept, "max-files": count, 
 }
 
 export abstract class Listed extends Component {
-  static readonly wcBindable = {
-    protocol: "wc-bindable",
-    version: 1,
-    properties: [{ name: "files", event: "wcs-server:files", getter: (e: any) => e.target.files }],
-  };
-  static readonly door = "url";
+  static readonly wcBindable = declare(["files"]);
+  static readonly door = true;
   protected all = new Map<string, Row>();
   private seen = "";
   private said = "";
@@ -69,14 +65,14 @@ export abstract class Listed extends Component {
       this.mark(now);
       if (this.seen === before) return;
       this.all = now;
-      if (tell) this.tell("files");
+      if (tell) this.tell("files", this.files);
     } catch (e: any) {
       if (e.message !== this.said) console.error(`<${this.o.tag}>: ${(this.said = e.message)}`);
     }
   }
   protected mark(files = this.all): void {
     this.seen = [...files.values()]
-      .map((r) => `${r.id}/${r.size}/${r.at}`)
+      .map((r) => `${r.id}/${r.size}/${r.at}/${r.name}`)
       .sort()
       .join("\n");
   }

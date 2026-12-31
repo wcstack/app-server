@@ -9,6 +9,8 @@ import { drain, filesIn, HOLD } from "./intake.js";
 import { Listed, type Listing, listing, type Row } from "./listed.js";
 import { asName, extension, ID, isWhat, typeOf } from "./names.js";
 
+/** A file without its `.json` is one that is still coming, for this long (ms). */
+const LEFT = 3_600_000;
 interface Options extends Listing {
   /** Of one file, and of all of them. */
   max: number;
@@ -28,7 +30,6 @@ export class Uploads extends Listed {
     const no = (why: string): never => {
       throw new Error(`<wcs-server-uploads path="${attrs.path}">: ${why}`);
     };
-    if (!attrs.url) no("url=");
     const max = amount(attrs.max, 10 << 20, no, "max");
     if (max > HOLD / 2) no(`max is ${HOLD / 2} at most: a file is held in memory while it comes in`);
     return {
@@ -44,19 +45,22 @@ export class Uploads extends Listed {
   declare protected readonly o: Options;
   private readonly hub: StateHub;
   private readonly list: string;
-  private readonly allowed: Where["allowed"];
+  private readonly allowed: Here["allowed"];
   /** Kept, and not in the list yet. */
   private readonly coming = new Map<string, Row>();
   /** Taken off the list: the content waits until it is sure that the change was saved. */
+  /** When each `.json` was read. */
+  private readonly read = new Map<string, number>();
   private readonly gone = new Map<string, { row: Row; since: number }>();
   constructor(attrs: Attrs, where: Here) {
     super(Uploads.check(attrs, where));
     this.hub = where.hub;
     this.list = where.bound.files!;
     this.allowed = where.allowed;
-    // (what a crash left: only names this class makes)
+    // (what a crash left: only names this class makes, and nothing that another process may be about to finish)
     for (const n of this.names())
-      if (/^\.[0-9a-f-]{36}\.json\.\d+\.part$/.test(n) || (ID.test(n) && !existsSync(this.at(`${n}.json`)))) rmSync(this.at(n), { force: true });
+      if ((/^\.[0-9a-f-]{36}\.json\.\d+\.part$/.test(n) || (ID.test(n) && !existsSync(this.at(`${n}.json`)))) && Date.now() - (lstatSync(this.at(n), { throwIfNoEntry: false })?.mtimeMs ?? 0) > LEFT)
+        rmSync(this.at(n), { force: true });
     this.watch();
   }
   private at(name: string): string {
@@ -77,8 +81,11 @@ export class Uploads extends Listed {
       if (!ID.test(id) || !there.has(id)) continue;
       const s = lstatSync(this.at(id), { throwIfNoEntry: false });
       if (!s?.isFile()) continue;
-      // (a row it knows is as it was: only this class writes them)
-      const r = this.all.get(id) ?? this.told(id);
+      // (a row it knows is as it was, unless another process gave it another name)
+      const at = lstatSync(this.at(n), { throwIfNoEntry: false })?.mtimeMs,
+        known = at !== undefined && this.read.get(id) === at ? this.all.get(id) : undefined,
+        r = known ?? this.told(id);
+      if (at !== undefined) this.read.set(id, at);
       if (r) now.set(id, { id, name: r.name, type: typeOf(r.name), size: s.size, at: r.at, owner: r.owner });
     }
     return now;
@@ -86,7 +93,7 @@ export class Uploads extends Listed {
   private told(id: string): Pick<Row, "name" | "at" | "owner"> | null {
     try {
       const { name, at, owner } = JSON.parse(readFileSync(this.at(`${id}.json`), "utf8"));
-      if (asName(name) === name && this.o.accept.has(extension(name)) && Number.isSafeInteger(at) && (owner === null || typeof owner === "string"))
+      if (asName(name) === name && this.o.accept.has(extension(name)) && Number.isSafeInteger(at) && (owner === null || typeof owner === "string" || typeof owner === "number"))
         return { name, at, owner };
     } catch {
       // as below
@@ -115,7 +122,7 @@ export class Uploads extends Listed {
     try {
       for (const { key } of del) {
         const r = this.all.get(key as string);
-        if (!r) throw stale();
+        if (!r || !existsSync(this.at(`${r.id}.json`))) throw stale();
         this.drop(r);
         back.push(() => this.write(r));
       }
@@ -125,7 +132,7 @@ export class Uploads extends Listed {
           from: any = mine ?? this.coming.get(row.id) ?? (undo ? this.gone.get(row.id)?.row : undefined);
         if (!from) throw was ? stale() : refused("no file");
         if (Object.keys(row).some((k) => k !== "name" && row[k] !== from[k])) throw refused("read-only");
-        if (mine && was?.name !== mine.name) throw stale();
+        if (mine && (was?.name !== mine.name || this.told(row.id)?.name !== mine.name)) throw stale();
         if (mine && row.name === mine.name) continue;
         if (asName(row.name) !== row.name || extension(row.name) !== extension(from.name)) throw refused("name");
         this.write({ ...from, name: row.name });
@@ -171,7 +178,7 @@ export class Uploads extends Listed {
         // (nor what is not what it says it is)
         if (!this.o.accept.has(extension(name)) || !isWhat(name, body)) return say(415, "type");
         if (body.length > this.o.max) return say(413, "too large");
-        const row = { id: crypto.randomUUID(), name, type: typeOf(name), size: body.length, at, owner: String(user.id) };
+        const row = { id: crypto.randomUUID(), name, type: typeOf(name), size: body.length, at, owner: user.id };
         if (!this.hasRoom(row)) return say(507, "full");
         rows.push(row);
         mkdirSync(this.o.dir, { recursive: true, mode: 0o700 });

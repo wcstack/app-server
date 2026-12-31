@@ -21,13 +21,13 @@ const DUE = '<wcs-server-schedule every="200" data-wcs="eventToken.fired: due"><
 
 describe("時計が来たとき、だれもいない部屋は、保存先が知っている", () => {
   it("部屋ごとのファイル", async () => {
-    const dir = files(rooms('<wcs-server-file path="./data/t-{room}.txt" data-wcs="value: title"></wcs-server-file>', { "data/t-red.txt": "red", "data/t-.txt": "", "data/other.txt": "other" }));
-    expect(roomsAt("./data/t-{room}.txt", dir)).toEqual(["red"]);
+    const dir = files(rooms('<wcs-server-file path="./data/{room}/t.txt" data-wcs="value: title"></wcs-server-file>', { "data/red/t.txt": "red", "data/other/x.txt": "", "data/not a room/t.txt": "other" }));
+    expect(roomsAt("./data/{room}/t.txt", dir)).toEqual(["red"]);
     expect(roomsAt("./nowhere/{room}/x", dir)).toEqual([]);
     expect(roomsAt("./data/x", dir)).toEqual([]);
     await start(dir, { recheck: 5000 });
-    expect(await until(() => readFileSync(`${dir}/data/t-red.txt`, "utf8") === "red!")).toBe(true);
-    expect(readFileSync(`${dir}/data/other.txt`, "utf8")).toBe("other");
+    expect(await until(() => readFileSync(`${dir}/data/red/t.txt`, "utf8") === "red!")).toBe(true);
+    expect(readFileSync(`${dir}/data/not a room/t.txt`, "utf8")).toBe("other");
   });
   it("セッション", async () => {
     const dir = files(rooms('<wcs-server-session path="./data/s.db" data-wcs="value: title"></wcs-server-session>')),
@@ -55,10 +55,10 @@ describe("時計が来たとき、だれもいない部屋は、保存先が知�
     db.close();
   });
   it("一つの部屋が開けなくても、ほかの部屋に順が来る", async () => {
-    const dir = files(rooms('<wcs-server-file path="./data/{room}.txt" max="50" data-wcs="value: title"></wcs-server-file>', { "data/a.txt": "x".repeat(60), "data/b.txt": "b" })),
+    const dir = files(rooms('<wcs-server-file path="./data/{room}/t.txt" max="50" data-wcs="value: title"></wcs-server-file>', { "data/a/t.txt": "x".repeat(60), "data/b/t.txt": "b" })),
       said = quiet();
     await start(dir, { recheck: 5000 });
-    expect(await until(() => readFileSync(`${dir}/data/b.txt`, "utf8") === "b!")).toBe(true);
+    expect(await until(() => readFileSync(`${dir}/data/b/t.txt`, "utf8") === "b!")).toBe(true);
     expect(said.join()).toMatch(/room a/);
   });
 });
@@ -112,13 +112,13 @@ describe("つながりと終わり", () => {
     expect(await until(() => nobody.code !== null)).toBe(true);
   });
   it("部屋を開けなければ、何も残さずに断る", async () => {
-    const dir = files({ "access.js": ACCESS, "server.html": RULES.replace(' unsaved="title"', "") + SQLITE.replace("table=", "shared table=") + '<wcs-server-file path="./data/{room}.txt" max="50" data-wcs="value: title"></wcs-server-file>', "data/bad.txt": "x".repeat(60) }),
+    const dir = files({ "access.js": ACCESS, "server.html": RULES.replace(' unsaved="title"', "") + SQLITE.replace("table=", "shared table=") + '<wcs-server-file path="./data/{room}/t.txt" max="50" data-wcs="value: title"></wcs-server-file>', "data/bad/t.txt": "x".repeat(60) }),
       app = await start(dir);
     const said = quiet();
     expect((await get(app, "/?room=bad", "ann")).status).toBe(500);
     expect(said.join()).not.toBe("");
     expect((await get(app, "/?room=good", "ann")).status).toBe(200);
-    writeFileSync(`${dir}/data/bad.txt`, "short");
+    writeFileSync(`${dir}/data/bad/t.txt`, "short");
     expect((await get(app, "/?room=bad", "ann")).status).toBe(200);
   });
   it("終わるとき: 始まっている変更は保存してから、つながりを切る", async () => {
@@ -139,7 +139,7 @@ describe("つながりと終わり", () => {
     const said = quiet("info"),
       dir = files();
     await printSql(dir);
-    expect(said.join("\n")).toBe("-- ./data/app.db\nCREATE TABLE item (id text, text text, done boolean, PRIMARY KEY (id));\n");
+    expect(said.join("\n")).toBe("-- ./data/app.db\nPRAGMA journal_mode = WAL;\nCREATE TABLE item (id text, text text, done boolean, PRIMARY KEY (id));\n");
     await start(dir);
     const now = quiet("info");
     await printSql(dir);

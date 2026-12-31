@@ -1,6 +1,7 @@
 /** What every server component is made of. */
 import type { StateHub } from "@wcstack/state/hub";
 import type { User } from "@wcstack/sync";
+import type { Field } from "./shape.js";
 
 /** The attributes of a tag. */
 export type Attrs = Record<string, string | undefined>;
@@ -16,15 +17,15 @@ export interface Where {
   develop: boolean;
   /** `receive` of access.js. */
   receive: Record<string, unknown>;
+  /** What access.shape says of a row of the list the tag is bound to. */
+  fields: Map<string, Field>;
+}
+/** ... and when it is made for a room. */
+export interface Here extends Where {
   /** Addresses of the server's own. */
   routes: Map<string, (req: Request) => Promise<Response>>;
   /** Whether a request comes from a page of this site. */
   allowed(req: Request): boolean;
-  /** Whether the pages may see a row without `field`. */
-  empty(field: string): boolean;
-}
-/** ... and when it is made for a room. */
-export interface Here extends Where {
   hub: StateHub;
   /** Property → path of the tag's `data-wcs`. */
   bound: Record<string, string>;
@@ -35,12 +36,10 @@ export interface Here extends Where {
 }
 
 export interface Core extends EventTarget {
-  /** What is read first. */
-  ready?: Promise<unknown>;
   /** Somebody is here (and not only the server's clock). */
   visited?(): void;
   close?(): void;
-  /** A request to the address in the attribute `door`, by somebody who may enter the room. `id`: what comes after it. */
+  /** A request to its `url`, by somebody who may enter the room. `id`: what comes after it. */
   handle?(req: Request, who: { user: User; id: string | null }): Promise<Response>;
 }
 /** A tag's class. */
@@ -49,12 +48,13 @@ export interface Kind {
   /** The attributes it reads: any other is a mistake, and the server does not start. */
   attributes: readonly string[];
   wcBindable: { properties: { name: string; event: string; getter?: (e: any) => unknown }[] };
+  /** Property → the method that saves it. */
   stores?: Record<string, string>;
   tables?: Record<string, object>;
-  /** The attribute with an address of its own. */
-  door?: string;
+  /** Its `url` is for those who may enter the room (`handle`). */
+  door?: boolean;
   /** Looks at what the tag says, and makes nothing. Throws. */
-  check?(attrs: Attrs, where: Where, bind: (core: object) => void): unknown;
+  check(attrs: Attrs, where: Where, bind: (core: object) => void): unknown;
   /** Once, before any room is opened. */
   start?(attrs: Attrs, where: Where): void;
   /** The rooms it has something of. */

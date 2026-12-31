@@ -2,6 +2,8 @@
 import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+/** A room's name. */
+export const ROOM = /^[\w-]{1,64}$/;
 /** Whether `to` is `from`, or in it. */
 export const inside = (from: string, to: string): boolean => {
   const way = relative(from, to);
@@ -11,6 +13,8 @@ export const inside = (from: string, to: string): boolean => {
 export function place(path: string | undefined, { dir, data }: { dir: string; data: string }, room: string | null, readonly: boolean, no: (why: string) => never): string {
   if (!path) return no("path=");
   if (path.includes("{room}") && room === null) no("this app has no rooms");
+  // (`{room}.txt` and `{room}-notes.txt` are one file, for a room and another)
+  if (path.replace(/(^|\/)\{room\}(?=\/|$)/, "").includes("{room}") || (path.includes("{room}") && path.split("/").includes(".."))) no("{room} is a directory, once: ./data/{room}/notes.txt");
   const asked = resolve(dir, path.replaceAll("{room}", () => room!));
   if (!inside(resolve(dir), asked)) no("outside the app");
   // (what is there of the way to it)
@@ -27,16 +31,24 @@ export function perRoom(path: string | undefined, where: { dir: string; data: st
   if (where.room !== null && !readonly && !path?.includes("{room}")) no("every room would write this: put {room} in the path");
   return place(path, where, where.room, readonly, no);
 }
+/** Of two paths with `{room}`: whether that of one room could be, or be in, that of another. */
+export function meet(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((p) => p.split("/").filter((s) => s && s !== ".")) as [string[], string[]];
+  let other = false;
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    if (x[i] === y[i]) continue;
+    const name = x[i] === "{room}" ? y[i]! : y[i] === "{room}" ? x[i]! : "";
+    if (!ROOM.test(name)) return false;
+    other = true;
+  }
+  return other;
+}
 /** The rooms that have something at a `path` with `{room}` in it. */
 export function roomsAt(path: string, dir: string): string[] {
   const way = path.split("/"),
-    i = way.findIndex((s) => s.includes("{room}"));
-  if (i < 0) return [];
-  const [from, to] = way[i]!.split("{room}") as [string, string],
+    i = way.indexOf("{room}"),
     up = resolve(dir, way.slice(0, i).join("/"));
-  return (existsSync(up) ? readdirSync(up) : [])
-    .filter((n) => n.startsWith(from) && n.endsWith(to) && n.length > from.length + to.length)
-    .map((n) => n.slice(from.length, n.length - to.length));
+  return i >= 0 && existsSync(up) ? readdirSync(up).filter((n) => ROOM.test(n) && existsSync(resolve(up, n, ...way.slice(i + 1)))) : [];
 }
 /** Opens what is there under this very name: a link leads elsewhere. (A restricted Deno follows it before it opens.) */
 export function openHere(file: string, flags: number, mode?: number): number {

@@ -75,7 +75,13 @@ export class File extends Component {
     }
   }
   private take(text: string | null): void {
-    const value = text === null ? undefined : this.o.json ? JSON.parse(text) : text;
+    let value: unknown;
+    try {
+      value = text === null ? undefined : this.o.json ? JSON.parse(text) : text;
+    } catch {
+      // (its message has a piece of the file)
+      throw new Error(`${this.o.file} is not JSON`);
+    }
     this.text = text;
     this.now = value;
   }

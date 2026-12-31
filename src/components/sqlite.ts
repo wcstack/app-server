@@ -3,8 +3,8 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Query, RowChanges } from "@wcstack/state/hub";
 import { type Attrs, amount, Component, declare, type Here, refused, stale, type Where } from "../base.js";
 import { place } from "../place.js";
-import { type Column, columnsOf, indexesOf, keysOf, lacking, named, type Spec } from "../tables.js";
-import { type Joined, join, together } from "./database.js";
+import { type Column, columnsOf, holding, indexesOf, keysOf, lacking, named, type Spec } from "../tables.js";
+import { type Joined, join, nobody, together } from "./database.js";
 
 interface Options extends Spec {
   file: string;
@@ -28,10 +28,7 @@ const whole = (v: unknown): boolean => typeof v !== "string" || (!v.includes("\0
  */
 export class Sqlite extends Component {
   static readonly attributes = ["path", "table", "key", "columns", "index", "poll", "room-column", "shared"];
-  static readonly wcBindable = {
-    ...declare([], ["rows"]),
-    properties: [{ name: "rows", event: "wcs-server:rows", getter: (e: any) => e.target.rows }],
-  };
+  static readonly wcBindable = declare(["rows"], ["rows"]);
   static readonly tables = { rows: { find: "find", get: "get", save: "save" } };
 
   static check(attrs: Attrs, where: Where): Options {
@@ -44,18 +41,20 @@ export class Sqlite extends Component {
     if (room !== undefined && shared !== undefined) no("room-column or shared, not both");
     const spec = named({ table, key, columns: columnsOf(columns), indexes: indexesOf(index), room }, no);
     if (room !== undefined && spec.columns.some((c) => c.name === room)) no(`"${room}" is the room's: not in columns=`);
+    holding(spec, where.fields, no);
     return { ...spec, file: place(path, where, null, false, no), poll: amount(poll, 500, no, "poll"), no };
   }
   /** What the table lacks; in a file that is not there, all of it. */
   static sql(attrs: Attrs, where: Where): string[] {
     const { table, indexes } = Sqlite.lacking(attrs, where);
-    return [...table, ...indexes];
+    // (with it, who reads does not wait for who writes)
+    return [...(existsSync(Sqlite.check(attrs, where).file) ? [] : ["PRAGMA journal_mode = WAL"]), ...table, ...indexes];
   }
-  private static lacking(attrs: Attrs, where: Where): { table: string[]; indexes: string[] } {
+  private static lacking(attrs: Attrs, where: Where): ReturnType<typeof lacking> {
     const o = Sqlite.check(attrs, where),
       db = new DatabaseSync(existsSync(o.file) ? o.file : ":memory:");
     try {
-      return lacking(db, o, o.no, where.empty);
+      return lacking(db, o, o.no, where.fields);
     } finally {
       db.close();
     }
@@ -63,8 +62,8 @@ export class Sqlite extends Component {
   /** The table is the app's own: only `dev` makes one. */
   static start(attrs: Attrs, where: Where): void {
     const o = Sqlite.check(attrs, where),
-      { table, indexes } = Sqlite.lacking(attrs, where),
-      nobody = { changed() {} };
+      { table, indexes, notes } = Sqlite.lacking(attrs, where);
+    for (const n of notes) console.warn(`<wcs-server-sqlite table="${o.table}">: ${n}`);
     if (!where.develop) {
       if (table.length) o.no(`the table is not as server.html says. Nothing was changed; this would make it so:\n  ${[...table, ...indexes].join(";\n  ")};`);
       for (const i of indexes) console.warn(`<wcs-server-sqlite table="${o.table}">: there is no such index: ${i};`);
@@ -91,8 +90,10 @@ export class Sqlite extends Component {
     }
   }
 
-  private readonly columns: Column[];
+  private readonly columns: (Column & { maybe: boolean })[];
   private readonly key: string;
+  /** (then the pages ask for what they need, and it is never read whole) */
+  private readonly windowed: boolean;
   /** The room, for the queries that ask for it. */
   private readonly mine: string[];
   private readonly from: string;
@@ -103,7 +104,8 @@ export class Sqlite extends Component {
       { table, key, columns, room } = o,
       names = columns.map((c) => c.name),
       all = room === undefined ? names : [...names, room];
-    this.columns = columns;
+    this.columns = columns.map((c) => ({ ...c, maybe: where.fields.get(c.name)?.maybe ?? false }));
+    this.windowed = where.hub.isTable(where.bound.rows!);
     this.key = key;
     this.mine = room === undefined ? [] : [where.room!];
     // one table for every room: each reads and writes its own rows only, whatever key a page sends
@@ -122,13 +124,13 @@ export class Sqlite extends Component {
     }));
   }
   changed(): void {
-    this.tell("rows");
+    this.tell("rows", this.windowed ? undefined : this.rows);
   }
   private out(r: any): any {
-    return Object.fromEntries(this.columns.map((c) => [c.name, c.flag ? !!r[c.name] : r[c.name]]));
+    return Object.fromEntries(this.columns.map((c) => [c.name, c.flag && !(c.maybe && r[c.name] === null) ? !!r[c.name] : r[c.name]]));
   }
   private in(r: any): any[] {
-    return this.columns.map((c) => (c.flag ? +!!r[c.name] : (r[c.name] ?? null)));
+    return this.columns.map((c) => (c.flag && !(c.maybe && r[c.name] == null) ? +!!r[c.name] : (r[c.name] ?? null)));
   }
   get rows(): any[] {
     return this.file.own.all.all(...this.mine).map((r) => this.out(r));
@@ -171,7 +173,11 @@ export class Sqlite extends Component {
     return s;
   }
   save({ put, del }: RowChanges): void {
-    if (put.some(({ row }) => this.columns.some((c) => !whole(row[c.name])))) throw refused("constraint");
+    for (const { row } of put) {
+      if (this.columns.some((c) => !whole(row[c.name]))) throw refused("constraint");
+      const lost = Object.keys(row).find((k) => row[k] !== undefined && !this.columns.some((c) => c.name === k));
+      if (lost !== undefined) throw refused("constraint", `a row has "${lost}", and columns= has not`);
+    }
     const { one, put: insert, del: remove } = this.file.own;
     // (what is compared here is what is replaced: nobody else writes in between)
     const check = (key: any, was: any): void => {
@@ -185,7 +191,12 @@ export class Sqlite extends Component {
       }
       for (const { row, was } of put) {
         check(row[this.key], was);
-        insert.run(...this.in(row), ...this.mine);
+        const given = this.in(row);
+        insert.run(...given, ...this.mine);
+        // (a column may make something else of it: 5 is "5.0" in one of text)
+        const kept = one.get(...this.mine, given[this.columns.findIndex((c) => c.name === this.key)]),
+          other = this.columns.find((c, i) => kept?.[c.name] !== given[i]);
+        if (other) throw refused("constraint", `"${other.name}" would not be kept as it is (${other.type})`);
       }
     });
     // (its own connection does not hear of it: the other rooms of a shared table)
@@ -193,7 +204,11 @@ export class Sqlite extends Component {
       for (const m of this.file.live)
         if (m !== this)
           setImmediate(() => {
-            if (this.file.live.has(m)) m.changed();
+            try {
+              if (this.file.live.has(m)) m.changed();
+            } catch (e) {
+              console.error(e);
+            }
           });
   }
   close(): void {

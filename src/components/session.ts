@@ -1,7 +1,7 @@
 import type { StatementSync } from "node:sqlite";
 import { type Attrs, amount, Component, declare, filled, type Here, refused, stale, type Where } from "../base.js";
 import { place } from "../place.js";
-import { type Joined, join, type Member, together } from "./database.js";
+import { type Joined, join, type Member, nobody, together } from "./database.js";
 
 const DAY = 86_400_000;
 interface Options {
@@ -73,12 +73,10 @@ export class Session extends Component {
   }
   /** A file that cannot be had is seen at the start. */
   static start(attrs: Attrs, where: Where): void {
-    const nobody = { changed() {} };
     Session.join(Session.check(attrs, where), nobody).leave(nobody);
   }
   static rooms(attrs: Attrs, where: Where): string[] {
     const o = Session.check(attrs, where),
-      nobody = { changed() {} },
       c = Session.join(o, nobody);
     try {
       return c.own.rooms.all(Date.now() - o.keep).map((r) => String(r.id));
@@ -99,8 +97,7 @@ export class Session extends Component {
     super();
     this.o = Session.check(attrs, where);
     this.room = where.room!;
-    this.name = where.bound.value ?? "";
-    if (!this.name) throw new Error('<wcs-server-session>: data-wcs="value: …"');
+    this.name = where.bound.value!;
     this.first = where.first(this.name);
     this.fits = (v) => where.hub.fits(this.name, v);
     this.file = Session.join(this.o, this);

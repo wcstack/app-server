@@ -14,7 +14,7 @@ if (!["dev", "start", "sql"].includes(command) || !existsSync(join(at, "server.h
 wcs-app-server start [dir]   for its users: a table is never changed
 wcs-app-server sql [dir]     prints what the tables still need
 
-[dir] has server.html, index.html, and the files they name.${command && at ? `\n\n"${command}" "${at}": ${existsSync(join(at, "server.html")) ? "no such command" : "there is no server.html"}` : ""}`);
+[dir] has server.html, index.html, and the files they name.${command ? `\n\n"${command}" "${at}": ${existsSync(join(at, "server.html")) ? "no such command" : "there is no server.html"}` : ""}`);
   process.exit(2);
 }
 const G = globalThis as any,
@@ -22,7 +22,7 @@ const G = globalThis as any,
   here = realpathSync(dirname(fileURLToPath(import.meta.url))),
   dir = realpathSync(resolve(at)),
   data = join(dir, "data"),
-  serve = join(here, `serve${import.meta.url.endsWith(".ts") ? ".ts" : ".js"}`);
+  serve = join(here, "serve.js");
 try {
   mkdirSync(data, { recursive: true });
 } catch (e: any) {

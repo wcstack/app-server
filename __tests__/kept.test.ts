@@ -46,6 +46,7 @@ describe("<wcs-server-file>", () => {
     expect(await until(() => said.length)).toBe(true);
     await nap(50);
     expect(said.length).toBe(1);
+    expect(said[0]).not.toMatch(/half/);
     writeFileSync(`${dir}/data/t.json`, '"whole"');
     expect(await until(() => JSON.stringify(a.got).includes("whole"))).toBe(true);
     expect(await a.set("title", "x".repeat(45))).toEqual({ ok: false, reason: "not saved: too large" });
@@ -59,19 +60,19 @@ describe("<wcs-server-file>", () => {
     expect(readFileSync(`${dir}/title.txt`, "utf8")).toBe("fixed");
   });
   it("部屋ごとに一つ", async () => {
-    const dir = files({ "access.js": ACCESS, "server.html": RULES_ALL + SQLITE.replace("table=", "shared table=") + TITLE('path="./data/{room}.txt"') }),
+    const dir = files({ "access.js": ACCESS, "server.html": RULES_ALL + SQLITE.replace("table=", "shared table=") + TITLE('path="./data/{room}/t.txt"') }),
       app = await start(dir),
       red = await dial(app, "ann", "?room=red");
     await red.open();
     await red.set("title", "red's");
-    expect(readFileSync(`${dir}/data/red.txt`, "utf8")).toBe("red's");
+    expect(readFileSync(`${dir}/data/red/t.txt`, "utf8")).toBe("red's");
     expect((await (await dial(app, "ann", "?room=blue")).open()).title).toBe("first");
   });
   it("アプリの外へは、書いても、リンクでも出られない", async () => {
     expect(await why(app(""))).toMatch(/path=/);
     expect(await why(app('path="../t.txt"'))).toMatch(/outside the app/);
     expect(await why(app('path="./t.txt"'))).toMatch(/only what is in data\/ can be written/);
-    expect(await why(app('path="./data/{room}.txt"'))).toMatch(/no rooms/);
+    expect(await why(app('path="./data/{room}/t.txt"'))).toMatch(/no rooms/);
     expect(await why(app('path="./data/t.txt" type="yaml"'))).toMatch(/json or text/);
     expect(await why({ ...app('path="./data/t.txt"'), "server.html": RULES_ALL + SQLITE.replace("table=", "shared table=") + TITLE('path="./data/t.txt"'), "access.js": ACCESS })).toMatch(/every room would write this/);
     const out = files({ "secret.txt": "SECRET" }),
@@ -341,7 +342,7 @@ describe("<wcs-server-webhook>", () => {
     expect((await get(app, "/h", null, post('"a"', { authorization: "Bearer t" }))).status).toBe(503);
     expect(said.join()).toMatch(/broken/);
     const twice = hook('url="/h" token-env="HOOK" shape="x"');
-    expect(await why({ ...twice, "server.html": twice["server.html"]! + twice["server.html"]!.slice(twice["server.html"]!.indexOf("<wcs-server-webhook")) })).toMatch(/another one has this address/);
+    expect(await why({ ...twice, "server.html": twice["server.html"]! + twice["server.html"]!.slice(twice["server.html"]!.indexOf("<wcs-server-webhook")) })).toMatch(/<wcs-server-webhook url="\/h">: an address of its own/);
   });
 });
 

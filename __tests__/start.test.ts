@@ -64,7 +64,7 @@ describe("表は、start では変えない", () => {
     const say = await fails(() => start(dir, { develop: false }));
     expect(say).toContain("Nothing was changed");
     expect(say).toContain(made);
-    expect(await sqlOf(optionsOf(dir, false))).toEqual([{ path: "./data/app.db", sql: [made] }]);
+    expect(await sqlOf(optionsOf(dir, false))).toEqual([{ path: "./data/app.db", sql: ["PRAGMA journal_mode = WAL", made] }]);
     // dev が作れば、start でも動く
     await start(dir);
     await endAll();
@@ -76,7 +76,7 @@ describe("表は、start では変えない", () => {
     await start(dir);
     await endAll();
     const more = files({ "server.html": RULES + SQLITE.replace("columns=", 'index="text; done, text" columns=').replace("./data/app.db", "./data/app.db") });
-    expect((await sqlOf(optionsOf(more, false)))[0]!.sql.slice(1)).toEqual(["CREATE INDEX item_text ON item (text, id)", "CREATE INDEX item_done_text ON item (done, text, id)"]);
+    expect((await sqlOf(optionsOf(more, false)))[0]!.sql.slice(2)).toEqual(["CREATE INDEX item_text ON item (text, id)", "CREATE INDEX item_done_text ON item (done, text, id)"]);
     const said = quiet("warn"),
       { copyFileSync } = await import("node:fs");
     copyFileSync(`${dir}/data/app.db`, `${more}/data/app.db`);
@@ -116,7 +116,7 @@ describe("ページ", () => {
   it("サインインしていない人は sign-in へ。無ければ 401。入れない部屋は 403", async () => {
     const app = await start(files());
     expect((await get(app, "/")).status).toBe(401);
-    const to = await start(files({ "server.html": RULES.replace("unsaved", 'sign-in="/sign-in.html" unsaved') + SQLITE }));
+    const to = await start(files({ "server.html": RULES.replace("unsaved", 'sign-in="/sign-in.html" unsaved') + SQLITE, "public/sign-in.html": "" }));
     const r = await get(to, "/");
     expect([r.status, r.headers.get("location")]).toEqual([303, "/sign-in.html"]);
     const rooms = await start(files({ "access.js": ACCESS, "server.html": RULES + SQLITE.replace("table=", "shared table=") }));

@@ -24,7 +24,7 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 /**
- * `only`: address → file, besides what is in `dir`. A request is looked up among the addresses there are, and no path is ever made of
+ * `only`: address → file, besides what is in `dir` (both as they are written, not as a browser sends them). A request is looked up among the addresses there are, and no path is ever made of
  * it. `develop`: a file that was put there since is found, too.
  */
 export function filesOf(dir: string, only: Map<string, string>, develop: boolean): (pathname: string, req: Request) => Response | null {
@@ -34,8 +34,8 @@ export function filesOf(dir: string, only: Map<string, string>, develop: boolean
       for (const e of readdirSync(at, { withFileTypes: true })) {
         // (`.git`, `.env`; and a link leads elsewhere)
         if (e.name.startsWith(".")) continue;
-        if (e.isDirectory()) walk(join(at, e.name), `${url}${encodeURIComponent(e.name)}/`);
-        else if (e.isFile()) all.set(url + encodeURIComponent(e.name), join(at, e.name));
+        if (e.isDirectory()) walk(join(at, e.name), `${url}${e.name}/`);
+        else if (e.isFile()) all.set(url + e.name, join(at, e.name));
       }
     };
     if (existsSync(dir)) walk(dir, "/");
@@ -43,7 +43,13 @@ export function filesOf(dir: string, only: Map<string, string>, develop: boolean
     return all;
   };
   let all = list();
-  return (pathname, req) => {
+  return (asked, req) => {
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(asked);
+    } catch {
+      return null;
+    }
     if (develop && !all.has(pathname)) all = list();
     const file = all.get(pathname);
     if (file === undefined || !statSync(file, { throwIfNoEntry: false })?.isFile()) return null;

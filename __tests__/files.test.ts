@@ -1,5 +1,5 @@
 /** 送られたファイルと、置かれたファイル。 */
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../src/app.js";
 import { filesIn, HOLD, pace } from "../src/components/intake.js";
@@ -36,6 +36,14 @@ async function send(a: App, sent: Sent[], user: string | null = "ann", headers: 
     r = await get(a, at, user, { method: "POST", body: f.body as BodyInit, headers: { ...f.headers, ...headers } });
   return [r.status, r.text];
 }
+/** もう一つのサーバーが、部屋を開けて、いなくなる。 */
+const endLess = async (dir: string): Promise<void> => {
+  const { createApp } = await import("../src/app.js"),
+    { optionsOf } = await import("../src/open.js"),
+    b = await createApp(optionsOf(dir, true));
+  await get(b, "/", "ann");
+  await b.end(0);
+};
 const kept = (dir: string): string[] => (existsSync(`${dir}/data/files`) ? readdirSync(`${dir}/data/files`) : []);
 
 describe("<wcs-server-uploads>", () => {
@@ -68,12 +76,14 @@ describe("<wcs-server-uploads>", () => {
     const dir = files(app(UP())),
       [, id] = await send(await start(dir), [["a.txt", "a"]]);
     await endAll();
-    const half = crypto.randomUUID();
-    writeFileSync(`${dir}/data/files/${half}`, "half");
+    const half = crypto.randomUUID(),
+      coming = crypto.randomUUID();
+    for (const n of [half, coming]) writeFileSync(`${dir}/data/files/${n}`, "half");
+    utimesSync(`${dir}/data/files/${half}`, 0, 0);
     writeFileSync(`${dir}/data/files/notes.txt`, "somebody's own");
     const a = await start(dir);
     expect((await (await dial(a, "ann")).open()).files.map((f: any) => f.id)).toEqual([id]);
-    expect(kept(dir).sort()).toEqual([id, `${id}.json`, "notes.txt"].sort());
+    expect(kept(dir).sort()).toEqual([id, `${id}.json`, coming, "notes.txt"].sort());
     expect((await get(a, "/up/notes.txt", "ann")).status).toBe(404);
   });
   it("名前は変えられる。行だけを足したり、ほかの項目や種類を変えたりはできない", async () => {
@@ -147,6 +157,38 @@ describe("<wcs-server-uploads>", () => {
     expect((await get(a, `/up/${id}?room=blue`, "bob")).status).toBe(404);
     expect((await get(a, `/up/${id}`, "bob")).status).toBe(403);
   });
+  it("同じ場所を見る二つのサーバー: 送られている途中のものを消さず、名前の変更も伝わる", async () => {
+    const dir = files(app(UP('poll="20"'))),
+      a = await start(dir),
+      ids = await Promise.all([1, 2, 3].map(async (n) => {
+        const sent = send(a, [[`${n}.txt`, "x"]]);
+        await until(() => kept(dir).length >= n);
+        await endLess(dir);
+        return (await sent)[1];
+      })),
+      b = await start(dir),
+      pa = await dial(a, "ann"),
+      pb = await dial(b, "bob"),
+      name = (v: string) => ["=", ["files", ["id", ids[0]], "name"], v];
+    for (const id of ids) expect((await get(b, `/up/${id}`, "ann")).status).toBe(200);
+    await pa.open();
+    await pb.open();
+    expect(await pa.push(name("renamed.txt"))).toMatchObject({ ok: true });
+    expect(await until(() => JSON.stringify(pb.got).includes("renamed.txt"))).toBe(true);
+    expect(await pb.push(name("again.txt"))).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(`${dir}/data/files/${ids[0]}.json`, "utf8")).name).toBe("again.txt");
+  });
+  it("数字の id の人が送ったファイルも、その人のもの", async () => {
+    const access = ALONE.replace("{ user: { id: user(req) } }", "{ user: { id: 7 } }"),
+      dir = files(app(UP(), {}, access)),
+      js = readFileSync(`${dir}/access.js`, "utf8");
+    writeFileSync(`${dir}/access.js`, js.replace("owner: t.maybe(t.text(50))", "owner: t.maybe(t.integer())").replace('write: ["title", "items", "files"]', 'write: { "files.*": { add: ({ user, next }) => next.owner === user.id } }'));
+    expect((await send(await start(dir), [["a.txt", "a"]]))[0]).toBe(201);
+  });
+  it("max は一つずつの大きさ。合わせて超えてもよい", async () => {
+    const a = await start(files(app(UP('max="60000"'))));
+    expect((await send(a, [["1.txt", "x".repeat(50_000)], ["2.txt", "x".repeat(50_000)], ["3.txt", "x".repeat(50_000)]]))[0]).toBe(201);
+  });
   it("ほかの人が置き換えたリンクはたどらない", async () => {
     const dir = files(app(UP(), { "secret.txt": "SECRET" })),
       a = await start(dir),
@@ -157,7 +199,7 @@ describe("<wcs-server-uploads>", () => {
   });
   it("始まらない", async () => {
     const why = (tag: string, access = ALONE): Promise<string> => fails(() => start(files(app(tag, {}, access))));
-    expect(await why(UP().replace('url="/up"', ""))).toMatch(/url=/);
+    expect(await why(UP().replace('url="/up"', ""))).toMatch(/an address of its own/);
     expect(await why(UP().replace(/accept="[^"]*"/, ""))).toMatch(/what may be in it/);
     expect(await why(UP().replace(/accept="[^"]*"/, 'accept="image/*"'))).toMatch(/is not like .png/);
     expect(await why(UP(`max="${HOLD}"`))).toMatch(/at most/);
@@ -259,7 +301,10 @@ describe("<wcs-server-directory>", () => {
     const why = (tag: string, more: Files = some): Promise<string> => fails(() => start(files(app(tag, more))));
     expect(await why(DIR(), {})).toMatch(/not a directory/);
     expect(await why(DIR("", "../x"))).toMatch(/outside the app/);
-    expect(await why(DIR().replace('url="/manuals"', ""))).toMatch(/url=/);
+    expect(await why(DIR().replace('url="/manuals"', ""))).toMatch(/an address of its own/);
+    const rooms = await start(files(app(DIR("", "./docs/{room}"), { "docs/red/a.txt": "a" }, ACCESS))),
+      list = async (room: string) => (await (await dial(rooms, "ann", `?room=${room}`)).open()).files.length;
+    expect([await list("red"), await list("blue")]).toEqual([1, 0]);
     const dir = files(app(DIR(), {}));
     symlinkSync("/etc", `${dir}/manuals`);
     expect(await fails(() => start(dir))).toMatch(/outside the app/);

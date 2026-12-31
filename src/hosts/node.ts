@@ -7,7 +7,7 @@ import type { App } from "../app.js";
 import { BEAT, FRAME, HOST, PORT, untilEnd } from "../open.js";
 
 /** `req` as a `Request`; null when it is none (a Host that is not one). */
-export function asRequest(req: IncomingMessage): Request | null {
+function asRequest(req: IncomingMessage): Request | null {
   try {
     const headers = new Headers(),
       raw = req.rawHeaders;

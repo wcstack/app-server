@@ -4,10 +4,13 @@
  */
 import { compile } from "@wcstack/server-lite";
 import { createStateHub, type StateHub } from "@wcstack/state/hub";
-import { createSync, type Socket, type SyncAccess, type Visit } from "@wcstack/sync";
+import { createSync, type Sync, type SyncAccess, type Visit } from "@wcstack/sync";
+import { parse } from "parse5";
 import { type Core, empty, type Here, type Kind, say, sleep, type Where } from "./base.js";
 import { components } from "./components/index.js";
-import { isTaken, type Part, readMarkup } from "./markup.js";
+import { type Part, readMarkup } from "./markup.js";
+import { meet, ROOM } from "./place.js";
+import { fieldsOf } from "./shape.js";
 
 /** A path of the app's own: a sign-in, a download. A request that changes something reaches it from a page of this site only. */
 export type Route = (req: Request, app: { recheck(): Promise<void> }) => Response | Promise<Response>;
@@ -30,35 +33,34 @@ export interface AppOptions {
   /** The site's own addresses, as a browser names them: `["https://shop.example"]`. */
   origins: readonly string[];
   /** What a browser may have: `null` when there is no such file. */
-  file?(pathname: string, req: Request): Response | null;
+  file(pathname: string, req: Request): Response | null;
   /** Tables that are missing are made (`dev`). */
-  develop?: boolean;
-  /** Every how many ms each connection is looked at again (5,000). */
-  recheck?: number;
+  develop: boolean;
+  /** Every how many ms each connection is looked at again. */
+  recheck: number;
 }
 export interface App {
   serve(req: Request): Promise<Response>;
   /** Whether a page of this site asks for the connection. */
   allowed(req: Request): boolean;
-  connect(req: Request, socket: Socket | Parameters<Awaited<ReturnType<typeof createSync>>["connect"]>[1]): Promise<void>;
+  connect: Sync["connect"];
   end(within?: number): Promise<void>;
 }
 /** The components of a room, and its page. */
 interface Open {
-  page: { render(more: object): string | Promise<string> };
+  page: { render(): string | Promise<string> };
   doors: Map<string, Core>;
   clocks: [key: string, fire: () => Promise<unknown>][];
   visited(): void;
 }
 
 /** What server.html, access.js and the state file say, looked at together. */
-async function read({ server, index, load, dir, data, develop = false }: AppOptions) {
+async function read({ server, index, load, dir, data, develop }: AppOptions) {
   const markup = readMarkup(server, components),
     state = await load(markup.state),
     { receive = {}, routes = {}, ...access } = (await load(markup.access)) as AppAccess,
-    [, head, body, tail] = /^([\s\S]*<body[^>]*>)([\s\S]*)(<\/body>[\s\S]*)$/i.exec(index) ?? [];
+    { head, body, tail } = partsOf(index);
   if (!state || typeof state !== "object") throw new Error(`${markup.state}: no default export`);
-  if (head === undefined || body === undefined || tail === undefined) throw new Error("index.html: no <body> … </body>");
   const hub = (): StateHub => createStateHub(state, { access }),
     trial = hub(),
     alone = access.mode !== "single" && access.room === false;
@@ -69,7 +71,7 @@ async function read({ server, index, load, dir, data, develop = false }: AppOpti
     throw new Error(`index.html: ${e.message}`, { cause: e });
   }
   const where = (part: Part): Where => {
-    const list = Object.keys(part.Kind.tables ?? {}).map((p) => part.bound[p])[0];
+    const list = Object.keys(part.Kind.tables ?? {}).map((p) => part.bound[p])[0] ?? "";
     return {
       dir,
       data,
@@ -77,9 +79,7 @@ async function read({ server, index, load, dir, data, develop = false }: AppOpti
       room: alone ? null : "room",
       develop,
       receive,
-      routes: new Map(),
-      allowed: () => false,
-      empty: (field) => list === undefined || trial.empty(`${list}.*.${field}`),
+      fields: fieldsOf(access.shape, list),
     };
   };
   for (const p of markup.parts) {
@@ -94,9 +94,23 @@ async function read({ server, index, load, dir, data, develop = false }: AppOpti
     } catch (e: any) {
       throw new Error(`server.html: <${p.tag} data-wcs="${p.text}">: ${e.message}`, { cause: e });
     }
-    Kind.check?.(p.attrs, where(p), (core) => hub().bind(core, p.bound)());
+    // (what is written there would be told to nobody when it is not kept, and the sender of a webhook hears that it was)
+    for (const [name, path] of Object.entries(p.bound))
+      if ((Kind.tables?.[name] || Kind.stores?.[name]) && p.attrs.readonly === undefined && trial.loose([]).length === trial.loose([path]).length)
+        throw new Error(`server.html: <${p.tag} data-wcs="${p.text}">: "${path}" is not in $remote.paths, and only what is shared is kept`);
+    for (const { attrs } of markup.parts)
+      if (p.attrs.path?.includes("{room}") && attrs.path && meet(p.attrs.path, attrs.path))
+        throw new Error(`server.html: <${p.tag} path="${p.attrs.path}">: for some room it is the same place as "${attrs.path}" for another`);
+    Kind.check(p.attrs, where(p), (core) => hub().bind(core, p.bound)());
   }
   return { markup, state, access: access as SyncAccess, routes, head, body, tail, alone, where };
+}
+/** index.html, before its body, in it, and after it. (By a parser: a comment may have a `<body>` in it.) */
+function partsOf(index: string): { head: string; body: string; tail: string } {
+  const html = (parse(index, { sourceCodeLocationInfo: true }).childNodes as any[]).find((n) => n.tagName === "html"),
+    { startTag, endTag } = html.childNodes.find((n: any) => n.tagName === "body")?.sourceCodeLocation ?? {};
+  if (!startTag || !endTag) throw new Error("index.html: no <body> … </body>");
+  return { head: index.slice(0, startTag.endOffset), body: index.slice(startTag.endOffset, endTag.startOffset), tail: index.slice(endTag.startOffset) };
 }
 /** The SQL that the tables of server.html still need, file by file (`wcs-app-server sql`). */
 export async function sqlOf(options: AppOptions): Promise<{ path: string; sql: string[] }[]> {
@@ -106,14 +120,18 @@ export async function sqlOf(options: AppOptions): Promise<{ path: string; sql: s
 
 export async function createApp(options: AppOptions): Promise<App> {
   const { markup, state, access, routes, head, body, tail, alone, where } = await read(options),
-    { parts } = markup,
+    { parts, addresses, signIn } = markup,
     { origins, file, recheck } = options,
     names = new Set(origins.map((o) => new URL(o).host)),
     own = new Map<string, (req: Request) => Promise<Response>>(),
-    doors = new Set(parts.flatMap((p) => (p.Kind.door ? [p.attrs[p.Kind.door]!] : [])));
+    doors = new Set(parts.flatMap((p) => (p.Kind.door ? [p.attrs.url!] : [])));
   for (const [path, fn] of Object.entries(routes))
-    if (!/^\/[\w-]+(\/[\w-]+)*$/.test(path) || typeof fn !== "function" || isTaken(path) || doors.has(`/${path.split("/")[1]}`))
+    if (typeof fn !== "function" || !addresses.add(path, false))
       throw new Error(`access: routes: "${path}" is an address of its own, like "/sign-in", with a function`);
+  if (signIn?.startsWith("/")) {
+    const at = new URL(signIn, "http://localhost").pathname;
+    if (at === "/" || (!Object.hasOwn(routes, at) && !file(at, new Request("http://localhost")))) throw new Error(`server.html: sign-in="${signIn}": there is no such page in public/, nor in routes of access.js`);
+  } else if (signIn !== undefined && !/^https?:/.test(signIn)) throw new Error(`server.html: sign-in="${signIn}" is an address, like /sign-in.html`);
   for (const p of parts) p.Kind.start?.(p.attrs, where(p));
 
   const first = (path: string): unknown => path.split(".").reduce((v: any, k) => v?.[k], state),
@@ -133,11 +151,10 @@ export async function createApp(options: AppOptions): Promise<App> {
         const here: Here = { ...where(part), room, routes: own, allowed: fromHere, hub, bound: part.bound, first, timer: (key, fire) => void clocks.push([key, fire]) };
         all.push({ part, core: new part.Kind(part.attrs, here) });
       }
-      await Promise.all(all.map(({ core }) => core.ready));
       for (const one of all) one.off = hub.bind(one.core, one.part.bound);
       opened.set(room, {
         page: compile(body, { states: { [markup.state]: await hub.current() } }) as Open["page"],
-        doors: new Map(all.flatMap(({ core, part: { Kind, attrs } }) => (Kind.door ? [[attrs[Kind.door]!, core]] : []))),
+        doors: new Map(all.flatMap(({ core, part: { Kind, attrs } }) => (Kind.door ? [[attrs.url!, core]] : []))),
         clocks,
         visited: () => {
           for (const { core } of all) core.visited?.();
@@ -159,7 +176,7 @@ export async function createApp(options: AppOptions): Promise<App> {
   let ended = false;
   async function round(key: string): Promise<void> {
     const rooms = new Set(opened.keys());
-    if (!alone) for (const p of parts) for (const n of p.Kind.rooms?.(p.attrs, where(p)) ?? []) if (/^[\w-]{1,64}$/.test(n)) rooms.add(n);
+    if (!alone) for (const p of parts) for (const n of p.Kind.rooms?.(p.attrs, where(p)) ?? []) if (ROOM.test(n)) rooms.add(n);
     for (const room of rooms) {
       if (ended) return;
       try {
@@ -209,12 +226,12 @@ export async function createApp(options: AppOptions): Promise<App> {
   async function page(req: Request): Promise<Response> {
     const v = await sync.visit(req);
     if (v.status === 403) return say(403, "You may not enter here");
-    if (v.status !== undefined) return markup.signIn ? empty(303, { location: markup.signIn }) : say(401, "Sign in first");
+    if (v.status !== undefined) return signIn ? empty(303, { location: signIn }) : say(401, "Sign in first");
     const { search } = new URL(req.url);
     const drawn = await sync.use(v.room, (hub) => {
       const o = opened.get(v.room)!;
       o.visited();
-      return hub.draw(v.user, { search }, () => o.page.render({}));
+      return hub.draw(v.user, { search }, () => o.page.render());
     });
     const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...(v.cookie ? { "set-cookie": v.cookie } : {}) };
     return new Response(head + drawn + tail, { headers });
@@ -240,17 +257,16 @@ export async function createApp(options: AppOptions): Promise<App> {
       return door(req, at, name);
     }
     if (!reads) return empty(405);
-    return pathname === "/" ? page(req) : (file?.(pathname, req) ?? empty(404));
+    return pathname === "/" ? page(req) : (file(pathname, req) ?? empty(404));
   }
   // (whoever has a page open is there, though it was not drawn by this very server)
   const stays = parts.some((p) => "visited" in p.Kind.prototype);
   return {
     allowed: sync.allowed,
     async connect(req, socket) {
-      const asked = new Request(req.url, { headers: [...req.headers] });
       await sync.connect(req, socket);
-      if (!stays || !sync.allowed(asked)) return;
-      const v = await sync.visit(asked).catch(() => null);
+      if (!stays) return;
+      const v = await sync.visit(req).catch(() => null);
       if (v && v.status === undefined) opened.get(v.room)?.visited();
     },
     async serve(req) {

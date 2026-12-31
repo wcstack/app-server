@@ -22,13 +22,13 @@ export async function drain(req: Request): Promise<void> {
 export async function filesIn(req: Request, who: string, max: number, use: (files: globalThis.File[]) => Promise<Response>): Promise<Response> {
   const length = +(req.headers.get("content-length") ?? Number.NaN);
   if (!Number.isSafeInteger(length)) return empty(411);
-  if (length > max + 65_536) {
+  // (one person has a quarter of it at most, and always enough for one file; `use` looks at each file)
+  const mine = Math.max(HOLD / 4, max + 65_536);
+  if (length > mine) {
     // (it is told once it has sent what it wanted to: before that it does not listen)
     if (length <= HOLD) await drain(req);
     return say(413, "too large");
   }
-  // (one person has a quarter of it at most, and always enough for one file)
-  const mine = Math.max(HOLD / 4, max + 65_536);
   let here = 0;
   const hold = (n: number): boolean => {
     const now = (by.get(who) ?? 0) + n;
