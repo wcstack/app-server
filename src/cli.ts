@@ -63,10 +63,10 @@ function readable(): string[] {
   return [...all];
 }
 const reads = readable(),
-  // (since Node.js 25 the permission model keeps a process from the network, too; before that there is no such flag, and Node.js would not start)
-  net = process.allowedNodeEnvironmentFlags?.has("--allow-net") ? ["--allow-net"] : [];
+  // (since Node.js 25 the permission model keeps a process from the network, too, and since 27 from the environment; before that there is no such flag, and Node.js would not start)
+  more = [["--allow-net", "--allow-net"], ["--allow-env", "--allow-env=*"]].flatMap(([name, flag]) => (process.allowedNodeEnvironmentFlags?.has(name!) ? [flag!] : []));
 const flags = {
-  node: ["--no-warnings", "--disallow-code-generation-from-strings", "--disable-proto=delete", "--frozen-intrinsics", "--permission", ...net, ...reads.map((p) => `--allow-fs-read=${p}/*`), `--allow-fs-write=${data}/*`],
+  node: ["--no-warnings", "--disallow-code-generation-from-strings", "--disable-proto=delete", "--frozen-intrinsics", "--permission", ...more, ...reads.map((p) => `--allow-fs-read=${p}/*`), `--allow-fs-write=${data}/*`],
   deno: ["run", "--quiet", "--no-prompt", "--no-remote", "--node-modules-dir=manual", "--v8-flags=--disallow-code-generation-from-strings", "--allow-net", "--allow-env", "--allow-sys", `--allow-read=${reads}`, `--allow-write=${data}`],
   bun: ["--no-install"],
 }[runtime];
