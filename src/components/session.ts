@@ -1,0 +1,151 @@
+import type { StatementSync } from "node:sqlite";
+import { type Attrs, amount, Component, declare, filled, type Here, refused, stale, type Where } from "../base.js";
+import { place } from "../place.js";
+import { type Joined, join, type Member, nobody, together } from "./database.js";
+
+const DAY = 86_400_000;
+interface Options {
+  file: string;
+  /** How long a value nobody uses is kept (ms). */
+  keep: number;
+  max: number;
+  poll: number;
+}
+interface Statements {
+  get: StatementSync;
+  put: StatementSync;
+  use: StatementSync;
+  del: StatementSync;
+  old: StatementSync;
+  rooms: StatementSync;
+}
+
+/**
+ * `<wcs-server-session path days max poll>`: `value` is kept for each room (with `mode: "single"`: each browser, or person), and forgotten
+ * when nobody has been there for `days`. For what may be lost one day, a cart or a form half filled in; an order belongs into a table.
+ * The file is this tag's own, so it makes its table itself.
+ */
+export class Session extends Component {
+  static readonly attributes = ["path", "days", "max", "poll"];
+  static readonly wcBindable = declare(["value"], ["value"]);
+  static readonly stores = { value: "save" };
+
+  static check({ path, days, max, poll }: Attrs, where: Where): Options {
+    const no = (why: string): never => {
+      throw new Error(`<wcs-server-session path="${path}">: ${why}`);
+    };
+    if (where.room === null) no("this app has no rooms: <wcs-server-file>");
+    if (path?.includes("{room}")) no("one file for all of them: without {room}");
+    return {
+      file: place(path, where, null, false, no),
+      keep: amount(days, 30, no, "days") * DAY,
+      max: amount(max, 262_144, no, "max"),
+      poll: amount(poll, 1000, no, "poll"),
+    };
+  }
+  private static join(o: Options, member: Member): Joined<Statements> {
+    return join(JSON.stringify([o.file, o.keep, o.poll]), o.file, member, o.poll, (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS session (id text not null, name text not null, value text not null, used integer not null, PRIMARY KEY (id, name)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS session_used ON session (used)`);
+      const own = {
+        get: db.prepare("SELECT value FROM session WHERE id = ? AND name = ? AND used > ?"),
+        put: db.prepare("INSERT INTO session (id, name, value, used) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value, used = excluded.used"),
+        use: db.prepare("UPDATE session SET used = ? WHERE id = ? AND name = ?"),
+        del: db.prepare("DELETE FROM session WHERE id = ? AND name = ?"),
+        old: db.prepare("DELETE FROM session WHERE used <= ?"),
+        rooms: db.prepare("SELECT DISTINCT id FROM session WHERE used > ?"),
+      };
+      const each = Math.min(3_600_000, o.keep / 4);
+      let next = 0;
+      return {
+        own,
+        tick(live) {
+          if (Date.now() < next) return;
+          next = Date.now() + each;
+          together(db, () => {
+            // (first those that are here, however long: only what nobody is in is forgotten)
+            for (const m of live) if (m instanceof Session) m.use();
+            own.old.run(Date.now() - o.keep);
+          });
+        },
+      };
+    });
+  }
+  /** A file that cannot be had is seen at the start. */
+  static start(attrs: Attrs, where: Where): void {
+    Session.join(Session.check(attrs, where), nobody).leave(nobody);
+  }
+  static rooms(attrs: Attrs, where: Where): string[] {
+    const o = Session.check(attrs, where),
+      c = Session.join(o, nobody);
+    try {
+      return c.own.rooms.all(Date.now() - o.keep).map((r) => String(r.id));
+    } finally {
+      c.leave(nobody);
+    }
+  }
+
+  private readonly o: Options;
+  private readonly room: string;
+  private readonly name: string;
+  private readonly first: unknown;
+  private readonly fits: (v: unknown) => boolean;
+  private readonly file: Joined<Statements>;
+  private text: string | null;
+  private here = false;
+  constructor(attrs: Attrs, where: Here) {
+    super();
+    this.o = Session.check(attrs, where);
+    this.room = where.room!;
+    this.name = where.bound.value!;
+    this.first = where.first(this.name);
+    this.fits = (v) => where.hub.fits(this.name, v);
+    this.file = Session.join(this.o, this);
+    this.text = this.read();
+  }
+  /** What is kept is kept longer. (What is over stays over; and the server's own clock is no visitor.) */
+  visited(): void {
+    this.here = true;
+    this.use();
+  }
+  use(): void {
+    if (this.here && this.text !== null) this.file.own.use.run(Date.now(), this.room, this.name);
+  }
+  private read(): string | null {
+    return (this.file.own.get.get(this.room, this.name, Date.now() - this.o.keep)?.value as string | undefined) ?? null;
+  }
+  /** Another process of this app wrote it? (Forgotten there while somebody is here: it is written again with the next change.) */
+  changed(): void {
+    const now = this.read();
+    if (now === null || now === this.text) return;
+    this.text = now;
+    this.tell("value", this.value);
+  }
+  /** undefined: nothing is kept, and the state has what it starts with. */
+  get value(): unknown {
+    if (this.text === null) return undefined;
+    const v = filled(this.first, JSON.parse(this.text));
+    if (this.fits(v)) return v;
+    console.error(`<wcs-server-session>: what was kept at "${this.name}" is not as access.shape says any more: it starts anew`);
+    return undefined;
+  }
+  /** (undefined: a change is taken back, and there was nothing before it) */
+  save(v: unknown): void {
+    const text = v === undefined ? null : JSON.stringify(v);
+    if (text === this.text) return;
+    if (text !== null && Buffer.byteLength(text) > this.o.max) throw refused("too large", `more than ${this.o.max}`);
+    together(this.file.db, () => {
+      const now = this.read();
+      if (now !== null && now !== this.text) {
+        this.text = now;
+        throw stale({ value: this.value });
+      }
+      if (text === null) this.file.own.del.run(this.room, this.name);
+      else this.file.own.put.run(this.room, this.name, text, Date.now());
+    });
+    this.text = text;
+  }
+  close(): void {
+    this.file.leave(this);
+  }
+}

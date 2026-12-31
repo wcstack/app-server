@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>To-do</title>
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+  <wcs-state src="./state.js" enable-ssr></wcs-state>
+  <h1>To-do</h1>
+  <p>Connection: <output id="sync" data-wcs="textContent: sync.state"></output></p>
+  <p id="error" role="alert" data-wcs="textContent: sync.error"></p>
+  <p><input id="draft" aria-label="New task" data-wcs="value: draft"> <button id="add" data-wcs="onclick: add">Add</button></p>
+  <ul>
+    <template data-wcs="for: items">
+      <li><input type="checkbox" aria-label="Done" data-wcs="checked: .done"> <input class="title" aria-label="Task" data-wcs="value#onchange: .title"></li>
+    </template>
+  </ul>
+  <p><b id="left" data-wcs="textContent: left"></b> left <button id="clear" data-wcs="onclick: clear">Clear those done</button></p>
+</body>
+</html>

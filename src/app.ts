@@ -1,0 +1,287 @@
+/**
+ * An app of server.html, index.html, state.js and access.js, as requests and sockets see it. Nothing here knows what it runs on:
+ * hosts/ has one host for each runtime, which gives it `Request`s and sockets.
+ */
+import { compile } from "@wcstack/server-lite";
+import { createStateHub, type StateHub } from "@wcstack/state/hub";
+import { createSync, type Sync, type SyncAccess, type Visit } from "@wcstack/sync";
+import { parse } from "parse5";
+import { type Core, empty, type Here, type Kind, say, sleep, type Where } from "./base.js";
+import { components } from "./components/index.js";
+import { type Part, readMarkup } from "./markup.js";
+import { meet, ROOM } from "./place.js";
+import { fieldsOf } from "./shape.js";
+
+/** A path of the app's own: a sign-in, a download. A request that changes something reaches it from a page of this site only. */
+export type Route = (req: Request, app: { recheck(): Promise<void> }) => Response | Promise<Response>;
+/** The default export of access.js: what `createSync` asks for (`authenticate`, `room`, `shape`, `write`, …), and: */
+export type AppAccess = SyncAccess & {
+  /** The body of each webhook, by the name its tag gives: `(t) => ({ title: t.text(200) })`. */
+  receive?: Record<string, unknown>;
+  /** Path → function. */
+  routes?: Record<string, Route>;
+};
+export interface AppOptions {
+  /** The two pages. */
+  server: string;
+  index: string;
+  /** The default export of a module of the app. */
+  load(path: string): Promise<any>;
+  /** The app's directory, and where in it is written to. */
+  dir: string;
+  data: string;
+  /** The site's own addresses, as a browser names them: `["https://shop.example"]`. */
+  origins: readonly string[];
+  /** What a browser may have: `null` when there is no such file. */
+  file(pathname: string, req: Request): Response | null;
+  /** Tables that are missing are made (`dev`). */
+  develop: boolean;
+  /** Every how many ms each connection is looked at again. */
+  recheck: number;
+}
+export interface App {
+  serve(req: Request): Promise<Response>;
+  /** Whether a page of this site asks for the connection. */
+  allowed(req: Request): boolean;
+  connect: Sync["connect"];
+  end(within?: number): Promise<void>;
+}
+/** The components of a room, and its page. */
+interface Open {
+  page: { render(): string | Promise<string> };
+  doors: Map<string, Core>;
+  clocks: [key: string, fire: () => Promise<unknown>][];
+  visited(): void;
+}
+
+/** What server.html, access.js and the state file say, looked at together. */
+async function read({ server, index, load, dir, data, develop }: AppOptions) {
+  const markup = readMarkup(server, components),
+    state = await load(markup.state),
+    { receive = {}, routes = {}, ...access } = (await load(markup.access)) as AppAccess,
+    { head, body, tail } = partsOf(index);
+  if (!state || typeof state !== "object") throw new Error(`${markup.state}: no default export`);
+  const hub = (): StateHub => createStateHub(state, { access }),
+    trial = hub(),
+    alone = access.mode !== "single" && access.room === false;
+  // a mistake in the markup is seen at the start, not when somebody enters the first room: the page is compiled, and each component bound, once for nobody
+  try {
+    compile(body, { states: { [markup.state]: trial.current() } });
+  } catch (e: any) {
+    throw new Error(`index.html: ${e.message}`, { cause: e });
+  }
+  const where = (part: Part): Where => {
+    const list = Object.keys(part.Kind.tables ?? {}).map((p) => part.bound[p])[0] ?? "";
+    return {
+      dir,
+      data,
+      // (a room that is none, to see whether the tag is right for one)
+      room: alone ? null : "room",
+      develop,
+      receive,
+      fields: fieldsOf(access.shape, list),
+    };
+  };
+  for (const p of markup.parts) {
+    const { Kind } = p;
+    class Trial extends EventTarget {
+      static wcBindable = Kind.wcBindable;
+      static tables = Kind.tables;
+      static stores = Kind.stores;
+    }
+    try {
+      trial.bind(new Trial(), p.bound);
+    } catch (e: any) {
+      throw new Error(`server.html: <${p.tag} data-wcs="${p.text}">: ${e.message}`, { cause: e });
+    }
+    // (what is written there would be told to nobody when it is not kept, and the sender of a webhook hears that it was)
+    for (const [name, path] of Object.entries(p.bound))
+      if ((Kind.tables?.[name] || Kind.stores?.[name]) && p.attrs.readonly === undefined && trial.loose([]).length === trial.loose([path]).length)
+        throw new Error(`server.html: <${p.tag} data-wcs="${p.text}">: "${path}" is not in $remote.paths, and only what is shared is kept`);
+    for (const { attrs } of markup.parts)
+      if (p.attrs.path?.includes("{room}") && attrs.path && meet(p.attrs.path, attrs.path))
+        throw new Error(`server.html: <${p.tag} path="${p.attrs.path}">: for some room it is the same place as "${attrs.path}" for another`);
+    Kind.check(p.attrs, where(p), (core) => hub().bind(core, p.bound)());
+  }
+  return { markup, state, access: access as SyncAccess, routes, head, body, tail, alone, where };
+}
+/** index.html, before its body, in it, and after it. (By a parser: a comment may have a `<body>` in it.) */
+function partsOf(index: string): { head: string; body: string; tail: string } {
+  const html = (parse(index, { sourceCodeLocationInfo: true }).childNodes as any[]).find((n) => n.tagName === "html"),
+    { startTag, endTag } = html.childNodes.find((n: any) => n.tagName === "body")?.sourceCodeLocation ?? {};
+  if (!startTag || !endTag) throw new Error("index.html: no <body> … </body>");
+  return { head: index.slice(0, startTag.endOffset), body: index.slice(startTag.endOffset, endTag.startOffset), tail: index.slice(endTag.startOffset) };
+}
+/** The SQL that the tables of server.html still need, file by file (`wcs-app-server sql`). */
+export async function sqlOf(options: AppOptions): Promise<{ path: string; sql: string[] }[]> {
+  const { markup, where } = await read(options);
+  return markup.parts.flatMap((p) => (p.Kind.sql ? [{ path: p.attrs.path!, sql: p.Kind.sql(p.attrs, where(p)) }] : []));
+}
+
+export async function createApp(options: AppOptions): Promise<App> {
+  const { markup, state, access, routes, head, body, tail, alone, where } = await read(options),
+    { parts, addresses, signIn } = markup,
+    { origins, file, recheck } = options,
+    names = new Set(origins.map((o) => new URL(o).host)),
+    own = new Map<string, (req: Request) => Promise<Response>>(),
+    doors = new Set(parts.flatMap((p) => (p.Kind.door ? [p.attrs.url!] : [])));
+  for (const [path, fn] of Object.entries(routes))
+    if (typeof fn !== "function" || !addresses.add(path, false))
+      throw new Error(`access: routes: "${path}" is an address of its own, like "/sign-in", with a function`);
+  if (signIn?.startsWith("/")) {
+    const at = new URL(signIn, "http://localhost").pathname;
+    if (at === "/" || (!Object.hasOwn(routes, at) && !file(at, new Request("http://localhost")))) throw new Error(`server.html: sign-in="${signIn}": there is no such page in public/, nor in routes of access.js`);
+  } else if (signIn !== undefined && !/^https?:/.test(signIn)) throw new Error(`server.html: sign-in="${signIn}" is an address, like /sign-in.html`);
+  for (const p of parts) p.Kind.start?.(p.attrs, where(p));
+
+  const first = (path: string): unknown => path.split(".").reduce((v: any, k) => v?.[k], state),
+    opened = new Map<string | null, Open>();
+  async function open(hub: StateHub, room: string | null): Promise<() => void> {
+    const all: { core: Core; part: Part; off?: () => void }[] = [],
+      clocks: Open["clocks"] = [];
+    const close = (): void => {
+      opened.delete(room);
+      for (const { core, off } of all) {
+        off?.();
+        core.close?.();
+      }
+    };
+    try {
+      for (const part of parts) {
+        const here: Here = { ...where(part), room, routes: own, allowed: fromHere, hub, bound: part.bound, first, timer: (key, fire) => void clocks.push([key, fire]) };
+        all.push({ part, core: new part.Kind(part.attrs, here) });
+      }
+      for (const one of all) one.off = hub.bind(one.core, one.part.bound);
+      opened.set(room, {
+        page: compile(body, { states: { [markup.state]: await hub.current() } }) as Open["page"],
+        doors: new Map(all.flatMap(({ core, part: { Kind, attrs } }) => (Kind.door ? [[attrs.url!, core]] : []))),
+        clocks,
+        visited: () => {
+          for (const { core } of all) core.visited?.();
+        },
+      });
+      return close;
+    } catch (e) {
+      close();
+      throw e;
+    }
+  }
+  const fromHere = (req: Request): boolean => origins.includes(req.headers.get("origin") ?? "");
+  // (a property a component gives, or saves: the paths that are not gone with the process)
+  const kept = parts.flatMap(({ bound, Kind }) => Object.entries(bound).flatMap(([p, path]) => (gives(Kind, p) ? [path] : [])));
+  const sync = await createSync({ state, access, origins, recheck, unsaved: markup.unsaved, kept, open });
+
+  /** One clock for all rooms. When it is due every room has its turn, those too that nobody is in and only the stores know of. */
+  const clocks = new Map<string, () => void>();
+  let ended = false;
+  async function round(key: string): Promise<void> {
+    const rooms = new Set(opened.keys());
+    if (!alone) for (const p of parts) for (const n of p.Kind.rooms?.(p.attrs, where(p)) ?? []) if (ROOM.test(n)) rooms.add(n);
+    for (const room of rooms) {
+      if (ended) return;
+      try {
+        await sync.use(room, async () => {
+          for (const [k, fire] of opened.get(room)!.clocks) if (k === key) await fire();
+        });
+      } catch (e: any) {
+        console.error(`${key}, room ${room}: ${e.message}`);
+      }
+    }
+  }
+  for (const p of parts) {
+    if (!p.Kind.clock) continue;
+    const { key, next } = p.Kind.clock(p.attrs, p.bound);
+    let busy = false;
+    const wait = (): void => {
+      clocks.set(
+        key,
+        sleep(next(), () => {
+          wait();
+          // (one that takes longer than the time between two is not done twice at once)
+          if (busy) return;
+          busy = true;
+          round(key)
+            .catch((e) => console.error(e))
+            .finally(() => (busy = false));
+        }),
+      );
+    };
+    if (!clocks.has(key)) wait();
+  }
+
+  /** A browser that has not brought the cookie of `mode: "single"` has no state yet, but for the page. */
+  const isNew = (req: Request, v: Visit): boolean => {
+    const cookie = v.status === undefined && v.cookie?.split(";")[0];
+    return !!cookie && !(req.headers.get("cookie") ?? "").split(/;\s*/).includes(cookie);
+  };
+  async function door(req: Request, at: string, id: string | null): Promise<Response> {
+    const v = await sync.visit(req);
+    if (v.status !== undefined || isNew(req, v)) return empty(v.status ?? 401);
+    return sync.use(v.room, () => {
+      const o = opened.get(v.room)!;
+      o.visited();
+      return o.doors.get(at)!.handle!(req, { user: v.user, id });
+    });
+  }
+  async function page(req: Request): Promise<Response> {
+    const v = await sync.visit(req);
+    if (v.status === 403) return say(403, "You may not enter here");
+    if (v.status !== undefined) return signIn ? empty(303, { location: signIn }) : say(401, "Sign in first");
+    const { search } = new URL(req.url);
+    const drawn = await sync.use(v.room, (hub) => {
+      const o = opened.get(v.room)!;
+      o.visited();
+      return hub.draw(v.user, { search }, () => o.page.render());
+    });
+    const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...(v.cookie ? { "set-cookie": v.cookie } : {}) };
+    return new Response(head + drawn + tail, { headers });
+  }
+  async function answer(req: Request): Promise<Response> {
+    const { pathname, host } = new URL(req.url);
+    if (pathname === "/wcs-health") return say(ended ? 503 : 200, ended ? "ending" : "ok");
+    // (any name can be made to lead here: a page of that name would then be this very site to the browser)
+    if (!names.has(req.headers.get("host") ?? host)) return say(421, "not a name of this site (ORIGINS)");
+    if (ended) return empty(503, { "retry-after": "1" });
+    const hook = own.get(pathname);
+    if (hook) return hook(req);
+    const reads = req.method === "GET" || req.method === "HEAD";
+    if (Object.hasOwn(routes, pathname)) return reads || sync.allowed(req) ? routes[pathname]!(req, sync) : say(403, "another site");
+    const [, at = "", id] = /^(\/[\w-]+)(?:\/([^/]+))?$/.exec(pathname) ?? [];
+    if (doors.has(at)) {
+      let name: string | null;
+      try {
+        name = id === undefined ? null : decodeURIComponent(id);
+      } catch {
+        return empty(404);
+      }
+      return door(req, at, name);
+    }
+    if (!reads) return empty(405);
+    return pathname === "/" ? page(req) : (file(pathname, req) ?? empty(404));
+  }
+  // (whoever has a page open is there, though it was not drawn by this very server)
+  const stays = parts.some((p) => "visited" in p.Kind.prototype);
+  return {
+    allowed: sync.allowed,
+    async connect(req, socket) {
+      await sync.connect(req, socket);
+      if (!stays) return;
+      const v = await sync.visit(req).catch(() => null);
+      if (v && v.status === undefined) opened.get(v.room)?.visited();
+    },
+    async serve(req) {
+      try {
+        return await answer(req);
+      } catch (e) {
+        console.error(e);
+        return empty(500);
+      }
+    },
+    async end(within) {
+      ended = true;
+      for (const stop of clocks.values()) stop();
+      await sync.end(within);
+    },
+  };
+}
+const gives = (Kind: Kind, name: string): boolean => Kind.wcBindable.properties.some((p) => p.name === name);

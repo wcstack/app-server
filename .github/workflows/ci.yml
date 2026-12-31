@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # the packages below this one, until they are on npm (scripts/wcstack.mjs)
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .wcstack/*.tgz
+            .wcstack/built
+          key: wcstack-${{ hashFiles('wcstack.json', 'scripts/wcstack.mjs') }}
+      - run: node scripts/wcstack.mjs
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:coverage
+
+  # the examples in a real browser, on each runtime
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .wcstack/*.tgz
+            .wcstack/built
+          key: wcstack-${{ hashFiles('wcstack.json', 'scripts/wcstack.mjs') }}
+      - run: node scripts/wcstack.mjs
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run test:e2e
+        env:
+          RUNTIMES: node,bun,deno

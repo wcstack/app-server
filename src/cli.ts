@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+/**
+ * `wcs-app-server dev|start|sql [dir]`: the app in a process that cannot make code from a string, reach a prototype by name, change a
+ * built-in, start another process or a worker, read outside the app and the packages, or write outside `<dir>/data`.
+ */
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const [, , command = "", at = "."] = process.argv;
+if (!["dev", "start", "sql"].includes(command) || !existsSync(join(at, "server.html"))) {
+  console.error(`wcs-app-server dev [dir]     for writing the app: a table that is missing is made
+wcs-app-server start [dir]   for its users: a table is never changed
+wcs-app-server sql [dir]     prints what the tables still need
+
+[dir] has server.html, index.html, and the files they name.${command ? `\n\n"${command}" "${at}": ${existsSync(join(at, "server.html")) ? "no such command" : "there is no server.html"}` : ""}`);
+  process.exit(2);
+}
+const G = globalThis as any,
+  runtime = G.Bun ? "bun" : G.Deno ? "deno" : "node",
+  here = realpathSync(dirname(fileURLToPath(import.meta.url))),
+  dir = realpathSync(resolve(at)),
+  data = join(dir, "data"),
+  serve = join(here, "serve.js");
+try {
+  mkdirSync(data, { recursive: true });
+} catch (e: any) {
+  if (e.code !== "EROFS" && e.code !== "EACCES") throw e;
+}
+
+/** What it reads: the app, this package, and the packages either of them finds; those that are links, where they lead to. */
+function readable(): string[] {
+  const all = new Set([dir, dirname(here)]);
+  const packages = (from: string): void => {
+    for (let up = from; ; up = dirname(up)) {
+      const modules = join(up, "node_modules");
+      if (existsSync(modules) && !all.has(modules)) {
+        all.add(modules);
+        for (const name of readdirSync(modules)) for (const p of name.startsWith("@") ? readdirSync(join(modules, name)).map((n) => join(modules, name, n)) : [join(modules, name)]) {
+          const real = existsSync(p) ? realpathSync(p) : p;
+          if (real === p || all.has(real) || name === ".bin") continue;
+          all.add(real);
+          packages(real);
+        }
+      }
+      if (up === dirname(up)) return;
+    }
+  };
+  packages(dir);
+  packages(here);
+  return [...all];
+}
+const reads = readable();
+const flags = {
+  node: ["--no-warnings", "--disallow-code-generation-from-strings", "--disable-proto=delete", "--frozen-intrinsics", "--permission", ...reads.map((p) => `--allow-fs-read=${p}/*`), `--allow-fs-write=${data}/*`],
+  deno: ["run", "--quiet", "--no-prompt", "--no-remote", "--node-modules-dir=manual", "--v8-flags=--disallow-code-generation-from-strings", "--allow-net", "--allow-env", "--allow-sys", `--allow-read=${reads}`, `--allow-write=${data}`],
+  bun: ["--no-install"],
+}[runtime];
+const child = spawn(process.execPath, [...flags, serve, command, dir], { stdio: "inherit" });
+for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => child.kill(s));
+child.on("exit", (code) => process.exit(code ?? 1));
