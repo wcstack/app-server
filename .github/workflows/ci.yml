@@ -113,3 +113,7 @@ jobs:
       # (the rest of the tests, where the disk is another; Linux has them above)
       - if: matrix.os != 'ubuntu-latest'
         run: npm test
+        # (each world writes through to the disk, which is slow there: a few of them, for what is different is how files behave)
+        env:
+          DEPTH: "1"
+          SHARE: "0.1"

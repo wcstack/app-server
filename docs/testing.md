@@ -32,7 +32,7 @@ DEPTH=4 npx vitest run __tests__/kept.exhaustive.test.ts     # deeper
 
 ## Random inputs
 
-For what is too wide to list ([fast-check](https://fast-check.dev)): paths with `..` and links, addresses, names, signatures, shapes, and sequences of up to 16 operations in the worlds above. fast-check shortens an input that fails, and prints a `seed`. `FRESH=1` takes new inputs.
+For what is too wide to list ([fast-check](https://fast-check.dev)): paths with `..` and links, addresses, names, signatures, shapes, and sequences of up to 16 operations in the worlds above. fast-check shortens an input that fails, and prints a `seed`. `FRESH=1` takes new inputs. On Windows and macOS CI tries fewer (`SHARE`, `DEPTH`), for writing to the disk is slow there.
 
 ## Lines broken on purpose
 

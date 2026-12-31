@@ -32,7 +32,7 @@ DEPTH=4 npx vitest run __tests__/kept.exhaustive.test.ts     # もっと深く
 
 ## 無作為の入力
 
-並べ切れないものは、[fast-check](https://fast-check.dev) で試します。`..` やリンクのあるパス、アドレス、名前、署名、形、それに上の世界での16個までの操作の並びです。失敗する入力は、fast-checkが短く縮め、`seed` といっしょに示します。`FRESH=1` で、新しい入力になります。
+並べ切れないものは、[fast-check](https://fast-check.dev) で試します。`..` やリンクのあるパス、アドレス、名前、署名、形、それに上の世界での16個までの操作の並びです。失敗する入力は、fast-checkが短く縮め、`seed` といっしょに示します。`FRESH=1` で、新しい入力になります。WindowsとmacOSのCIでは、ディスクへの書き込みが遅いので、試す数を減らしています(`SHARE`、`DEPTH`)。
 
 ## わざと壊した行
 
