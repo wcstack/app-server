@@ -1,8 +1,8 @@
 // The three examples as their users have them: `wcs-app-server`, and a real browser. RUNTIMES=node,bun,deno (node); NODE_BIN, BUN and
-// DENO name the programs; with DATABASE_URL (PostgreSQL) one app runs on several servers, too, and with S3_AT (an S3, see README) one keeps its files there; CHROMIUM a browser that is not Playwright's own. Run it after `npm run build`.
+// DENO name the programs; WRANGLER=… runs them in what Cloudflare runs, too; with DATABASE_URL (PostgreSQL) one app runs on several servers, too, and with S3_AT (an S3, see README) one keeps its files there; CHROMIUM a browser that is not Playwright's own. Run it after `npm run build`.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import { WebSocket } from "ws";
 const root = fileURLToPath(new URL("..", import.meta.url)),
   cli = join(root, "dist/cli.js"),
   programs = { node: [process.env.NODE_BIN ?? process.execPath], bun: [process.env.BUN ?? "bun"], deno: [process.env.DENO ?? "deno", "run", "-A", "--node-modules-dir=manual"] },
-  runtimes = (process.env.RUNTIMES ?? "node").split(","),
+  runtimes = (process.env.RUNTIMES ?? "node").split(",").filter(Boolean),
   base = mkdtempSync(join(tmpdir(), "app-server-e2e-")),
   nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const until = async (what, f, ms = 10_000) => {
@@ -65,6 +65,44 @@ class Server {
     return this.over;
   }
 }
+/** One example as a Worker, in what Cloudflare runs. (Its state stays beside it, so it can be started anew.) */
+class Cloud extends Server {
+  constructor(example, env = {}, name = example) {
+    super("cloudflare", example, {}, name);
+    this.vars = { ORIGINS: this.at, ...env };
+    // (as npm would have it: the app finds the package by its name)
+    rmSync(join(this.dir, "node_modules"));
+    mkdirSync(join(this.dir, "node_modules/@wcstack"), { recursive: true });
+    symlinkSync(root, join(this.dir, "node_modules/@wcstack/app-server"));
+  }
+  async start() {
+    this.said = "";
+    this.said = execFileSync(process.execPath, [cli, "worker", this.dir], { encoding: "utf8" });
+    const dir = join(this.dir, "worker");
+    writeFileSync(join(dir, ".dev.vars"), Object.entries(this.vars).map(([k, v]) => `${k}=${v}\n`).join(""));
+    this.child = spawn(process.env.WRANGLER, ["dev", "--port", this.port, "--ip", "127.0.0.1", "--inspector-port", "0"], {
+      cwd: dir,
+      env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    this.over = new Promise((ok) => this.child.once("exit", ok));
+    for (const s of [this.child.stdout, this.child.stderr]) s.on("data", (d) => (this.said += d));
+    await until(
+      `cloudflare ${this.dir} to serve`,
+      async () => {
+        if (this.child.exitCode !== null) throw new Error(this.said);
+        return (await fetch(`${this.at}/wcs-health`).catch(() => null))?.ok;
+      },
+      40_000,
+    );
+  }
+  async stop() {
+    if (this.child && this.child.exitCode === null) process.kill(-this.child.pid, "SIGTERM");
+    await this.over;
+    return 0;
+  }
+}
 const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 /** A page, as a person has it: what goes wrong in it fails the run. */
 async function person(server, path = "/", context) {
@@ -98,9 +136,11 @@ const values = (page, s) => page.locator(s).evaluateAll((all) => all.map((e) => 
 const apps = {
   async todo(server) {
     // `start` changes no table: it says what is missing, and ends
-    const no = server.run("start");
-    assert.notEqual(no.code, 0);
-    assert.match(no.said, /CREATE TABLE/);
+    if (server.runtime !== "cloudflare") {
+      const no = server.run("start");
+      assert.notEqual(no.code, 0);
+      assert.match(no.said, /CREATE TABLE/);
+    }
     await server.start("dev");
     const a = await person(server),
       b = await person(server);
@@ -224,7 +264,7 @@ async function database(name) {
   };
 }
 const change = (dir, ...pairs) => {
-  const file = join(dir, "server.html");
+  const file = Array.isArray(dir) ? join(...dir) : join(dir, "server.html");
   let html = readFileSync(file, "utf8");
   for (const [from, to] of pairs) {
     assert.ok(html.includes(from), from);
@@ -302,6 +342,81 @@ async function many() {
     await end();
   }
 }
+/** The three as Workers. */
+async function cloud(name) {
+  const env = { todo: { TODO_HOOK_TOKEN: "T0KEN" }, cart: { COUPON: "S3CRET-COUPON", QUIET: "1000" }, board: {} }[name],
+    server = new Cloud(name, env),
+    from = Date.now();
+  try {
+    if (name === "board") {
+      change(server.dir, ['path="./data/{room}/files"', 'bucket-env="FILES"']);
+      // (the Worker and the rooms are not one process: who is signed in is in the cookie, signed)
+      change(
+        [server.dir, "access.js"],
+        ['import { randomBytes } from "node:crypto";', 'import { createHmac } from "node:crypto";'],
+        ["const sessions = new Map();", `const signed = (name) => \`\${name}-\${createHmac("sha256", "of the test").update(name).digest("base64url")}\`;\nconst sessions = { get: (key) => (key && signed(key.split("-")[0]) === key ? key.split("-")[0] : undefined), set() {}, delete() {} };`],
+        ['randomBytes(32).toString("base64url")', "signed(name)"],
+      );
+    }
+    assert.deepEqual(await apps[name](server), []);
+    if (name === "cart") await asleep(server);
+    await server.stop();
+    assert.doesNotMatch(server.said, /Uncaught|\[ERROR\]|worker\/index\.js:/);
+    console.log(`ok   cloudflare ${name} ${Date.now() - from} ms`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL cloudflare ${name}: ${e.stack}\n${server.said ?? ""}`);
+    await server.stop();
+  }
+}
+/** A room goes to sleep while its pages stay connected, and goes on when somebody says something. */
+async function asleep(server) {
+  const a = await person(server),
+    links = [];
+  a.page.on("websocket", (w) => links.push(w));
+  await a.page.reload();
+  await a.live();
+  const b = await person(server, "/", a.context);
+  await b.live();
+  // (it sleeps after one second; the platform takes it out of memory ten seconds later)
+  await nap(13_000);
+  assert.equal(links.length, 1);
+  assert.equal(links[0].isClosed(), false);
+  assert.equal((await a.text("#sync"))[0], "live");
+  await b.page.locator("#products button").first().click();
+  await until("what was put in after the sleep", async () => (await a.page.locator("#items li").count()) === 1);
+  // (on the connection it had; and a command is done, too, when it is the first thing that is said)
+  await nap(13_000);
+  await a.page.click("#order");
+  await until("the order after the sleep", async () => (await b.page.locator("#orders li").count()) === 1 && !(await b.page.locator("#items li").count()));
+  assert.equal(links.length, 1);
+  assert.equal((await a.text("#error"))[0], "");
+}
+/** The clock of a room that sleeps, with nobody there. */
+async function clock() {
+  const server = new Cloud("todo", { TODO_HOOK_TOKEN: "T0KEN", QUIET: "1000" }, "clock"),
+    from = Date.now();
+  try {
+    change(server.dir, ['at="03:00"', 'every="16000"']);
+    await server.start();
+    const a = await person(server);
+    await a.live();
+    await a.page.fill("#draft", "milk");
+    await a.page.click("#add");
+    await a.page.locator("li input[type=checkbox]").check();
+    await until("the count", async () => (await a.text("#left"))[0] === "0");
+    await a.page.close();
+    await nap(19_000);
+    const b = await person(server, "/", await browser.newContext({ javaScriptEnabled: false }));
+    assert.equal(await b.page.locator("li").count(), 0);
+    await server.stop();
+    console.log(`ok   cloudflare clock ${Date.now() - from} ms`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL cloudflare clock: ${e.stack}\n${server.said ?? ""}`);
+    await server.stop();
+  }
+}
 const one = async (runtime, name) => {
   const server = new Server(runtime, name, { TODO_HOOK_TOKEN: "T0KEN", COUPON: "S3CRET-COUPON" }),
     from = Date.now();
@@ -322,7 +437,7 @@ const one = async (runtime, name) => {
   }
 };
 try {
-  await Promise.all([...runtimes.flatMap((r) => only.map((n) => one(r, n))), ...(process.env.DATABASE_URL ? [many(), ...(process.env.S3_AT ? runtimes.map(bucket) : [])] : [])]);
+  await Promise.all([...(process.env.WRANGLER ? [...only.map(cloud), ...(only.includes("todo") ? [clock()] : [])] : []), ...runtimes.flatMap((r) => only.map((n) => one(r, n))), ...(process.env.DATABASE_URL ? [many(), ...(process.env.S3_AT ? runtimes.map(bucket) : [])] : [])]);
 } finally {
   await browser.close();
   rmSync(base, { recursive: true, force: true });

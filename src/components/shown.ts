@@ -24,6 +24,25 @@ export interface Found {
   close?(): void;
 }
 
+/** A file whose content is in object storage, under a name that never means another content. */
+export function fromStorage(r: Row, get: () => Promise<{ size: number; body: ReadableStream<Uint8Array> | null } | null>): Found {
+  return {
+    size: r.size,
+    etag: `"${r.id}"`,
+    sound: true,
+    async body() {
+      try {
+        const got = await get();
+        if (got?.size === r.size) return got.body;
+        await got?.body?.cancel();
+        console.error(`<wcs-server-uploads>: ${r.id}: ${got ? `${got.size} bytes, not ${r.size}` : "not in the bucket"}`);
+      } catch (e: any) {
+        console.error(e.message);
+      }
+      return null;
+    },
+  };
+}
 /** What a page may change of a file: its name, and not what that says it is. */
 export function onlyNamed(row: any, from: any): void {
   if (Object.keys(row).some((k) => k !== "name" && row[k] !== from[k])) throw refused("read-only");

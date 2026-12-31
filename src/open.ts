@@ -3,7 +3,9 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type AppOptions, sqlOf } from "./app.js";
+import { disk } from "./components/disk.js";
 import { components } from "./components/index.js";
+import { Links } from "./components/links.js";
 import { filesOf } from "./files.js";
 import { readMarkup } from "./markup.js";
 
@@ -12,8 +14,6 @@ export const PORT = +(process.env.PORT ?? 3000);
 export const HOST = process.env.HOST ?? "127.0.0.1";
 /** A load balancer drops a connection nothing is said on (60 s at AWS, 240 s at Azure). */
 export const BEAT = 25_000;
-/** The most a page says at once. */
-export const FRAME = 1 << 20;
 
 /** The site's addresses. Only a server that nobody else can reach may be left without them. */
 export function originsOf(text: string | undefined, host: string, port: number): string[] {
@@ -21,6 +21,11 @@ export function originsOf(text: string | undefined, host: string, port: number):
   if (host !== "127.0.0.1" && host !== "::1" && host !== "localhost")
     throw new Error("ORIGINS is needed: the site's own address, as a browser shows it (ORIGINS=https://shop.example)");
   return [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
+}
+/** (nothing else of the app's directory is sent) */
+export function onePiece(state: string, text: string): void {
+  const more = /^\s*(?:import\b\s*["'{*\w]|export\b[^"'`;]*\bfrom\s*["'])[^\n]*/m.exec(text);
+  if (more) throw new Error(`${state}: a page cannot have what it imports, it is one file: ${more[0].trim()}`);
 }
 export function optionsOf(dir: string, develop: boolean): AppOptions {
   dir = realpathSync(resolve(dir));
@@ -31,9 +36,7 @@ export function optionsOf(dir: string, develop: boolean): AppOptions {
       ["/wcs-client.js", fileURLToPath(new URL("./client.js", import.meta.url))],
       [decodeURIComponent(new URL(state, "http://localhost/").pathname), join(dir, state)],
     ]);
-  // (nothing else of the app's directory is sent)
-  const more = /^\s*(?:import\b\s*["'{*\w]|export\b[^"'`;]*\bfrom\s*["'])[^\n]*/m.exec(text(state));
-  if (more) throw new Error(`${state}: a page cannot have what it imports, it is one file: ${more[0].trim()}`);
+  onePiece(state, text(state));
   return {
     server,
     index: text("index.html"),
@@ -43,6 +46,7 @@ export function optionsOf(dir: string, develop: boolean): AppOptions {
     origins: originsOf(process.env.ORIGINS, HOST, PORT),
     file: filesOf(join(dir, "public"), only, develop),
     develop,
+    on: { components, sqlite: disk, links: () => new Links() },
     recheck: +(process.env.RECHECK ?? 5000),
   };
 }

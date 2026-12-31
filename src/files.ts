@@ -23,25 +23,27 @@ const TYPES: Record<string, string> = {
   ".wasm": "application/wasm",
   ".webmanifest": "application/manifest+json",
 };
+/** Address → file. */
+export function listOf(dir: string, only: Map<string, string>): Map<string, string> {
+  const all = new Map<string, string>();
+  const walk = (at: string, url: string): void => {
+    for (const e of readdirSync(at, { withFileTypes: true })) {
+      // (`.git`, `.env`; and a link leads elsewhere)
+      if (e.name.startsWith(".")) continue;
+      if (e.isDirectory()) walk(join(at, e.name), `${url}${e.name}/`);
+      else if (e.isFile()) all.set(url + e.name, join(at, e.name));
+    }
+  };
+  if (existsSync(dir)) walk(dir, "/");
+  for (const [url, file] of only) all.set(url, file);
+  return all;
+}
 /**
  * `only`: address → file, besides what is in `dir` (both as they are written, not as a browser sends them). A request is looked up among the addresses there are, and no path is ever made of
  * it. `develop`: a file that was put there since is found, too.
  */
 export function filesOf(dir: string, only: Map<string, string>, develop: boolean): (pathname: string, req: Request) => Response | null {
-  const list = (): Map<string, string> => {
-    const all = new Map<string, string>();
-    const walk = (at: string, url: string): void => {
-      for (const e of readdirSync(at, { withFileTypes: true })) {
-        // (`.git`, `.env`; and a link leads elsewhere)
-        if (e.name.startsWith(".")) continue;
-        if (e.isDirectory()) walk(join(at, e.name), `${url}${e.name}/`);
-        else if (e.isFile()) all.set(url + e.name, join(at, e.name));
-      }
-    };
-    if (existsSync(dir)) walk(dir, "/");
-    for (const [url, file] of only) all.set(url, file);
-    return all;
-  };
+  const list = (): Map<string, string> => listOf(dir, only);
   let all = list();
   return (asked, req) => {
     let pathname: string;

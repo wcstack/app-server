@@ -1,7 +1,8 @@
 /** Deno: Deno.serve, which has the sockets too. */
 import { Socket } from "@wcstack/sync";
 import type { App } from "../app.js";
-import { BEAT, FRAME, HOST, PORT, untilEnd } from "../open.js";
+import { FRAME } from "../base.js";
+import { BEAT, HOST, PORT, untilEnd } from "../open.js";
 
 declare const Deno: any;
 export async function run(app: App): Promise<void> {

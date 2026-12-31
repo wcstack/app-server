@@ -1,8 +1,7 @@
 // The server's side. It is never sent to a browser.
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import boards from "./members.json" with { type: "json" };
 
-const boards = JSON.parse(readFileSync(new URL("./members.json", import.meta.url), "utf8"));
 const people = new Set(Object.values(boards).flatMap((b) => Object.keys(b)));
 
 // (a real app has its own accounts, asks for a password, and keeps its sessions in a table)

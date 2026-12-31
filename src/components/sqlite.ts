@@ -1,10 +1,7 @@
-import { existsSync } from "node:fs";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Query, RowChanges } from "@wcstack/state/hub";
 import { type Attrs, amount, Component, declare, type Here, refused, stale, type Where } from "../base.js";
-import { place } from "../place.js";
 import { coding, type Column, columnsOf, fitting, holding, indexesOf, keysOf, type Lacking, lacking, named, settle, type Spec } from "../tables.js";
-import { type Joined, join, nobody, together } from "./database.js";
+import { type Joined, nobody, type Statement } from "./database.js";
 
 interface Options extends Spec {
   file: string;
@@ -12,12 +9,12 @@ interface Options extends Spec {
   no(why: string): never;
 }
 interface Statements {
-  all: StatementSync;
-  one: StatementSync;
-  put: StatementSync;
-  del: StatementSync;
+  all: Statement;
+  one: Statement;
+  put: Statement;
+  del: Statement;
   /** What pages asked, by its text. */
-  asked: Map<string, StatementSync>;
+  asked: Map<string, Statement>;
 }
 
 /**
@@ -36,17 +33,17 @@ export class Sqlite extends Component {
     };
     const spec = named({ table, key, columns: columnsOf(columns), indexes: indexesOf(index), room }, attrs, where, no);
     holding(spec, where.fields, no);
-    return { ...spec, file: place(path, where, null, false, no), poll: amount(poll, 500, no, "poll"), no };
+    return { ...spec, file: where.sqlite.place(path, where, no), poll: amount(poll, 500, no, "poll"), no };
   }
   /** What the table lacks; in a file that is not there, all of it. */
   static sql(attrs: Attrs, where: Where): string[] {
     const { table, indexes } = Sqlite.lacking(attrs, where);
     // (with it, who reads does not wait for who writes)
-    return [...(existsSync(Sqlite.check(attrs, where).file) ? [] : ["PRAGMA journal_mode = WAL"]), ...table, ...indexes];
+    return [...(where.sqlite.exists(Sqlite.check(attrs, where).file) ? [] : ["PRAGMA journal_mode = WAL"]), ...table, ...indexes];
   }
   private static lacking(attrs: Attrs, where: Where): Lacking {
     const o = Sqlite.check(attrs, where),
-      db = new DatabaseSync(existsSync(o.file) ? o.file : ":memory:");
+      db = where.sqlite.look(o.file);
     try {
       return lacking(db, o, o.no, where.fields);
     } finally {
@@ -57,11 +54,11 @@ export class Sqlite extends Component {
   static start(attrs: Attrs, where: Where): Promise<void> {
     const o = Sqlite.check(attrs, where),
       make = (sql: string[]): void => {
-        const c = join(`make ${o.file}`, o.file, nobody, 60_000, () => ({ own: null }));
+        const c = where.sqlite.join(`make ${o.file}`, o.file, nobody, 60_000, () => ({ own: null }));
         try {
           for (const q of sql) {
             c.db.exec(q);
-            console.info(`${attrs.path}: ${q}`);
+            where.sqlite.say(`${attrs.path}: ${q}`);
           }
         } finally {
           c.leave(nobody);
@@ -72,7 +69,7 @@ export class Sqlite extends Component {
   static rooms(attrs: Attrs, where: Where): string[] {
     const o = Sqlite.check(attrs, where);
     if (o.room === undefined) return [];
-    const db = new DatabaseSync(o.file, { timeout: 1000 });
+    const db = where.sqlite.look(o.file);
     try {
       return db.prepare(`SELECT DISTINCT ${o.room} AS room FROM ${o.table}`).all().map((r) => String(r.room));
     } finally {
@@ -103,7 +100,7 @@ export class Sqlite extends Component {
     // one table for every room: each reads and writes its own rows only, whatever key a page sends
     this.from = `FROM ${table} WHERE ${room === undefined ? "1" : `${room} = ?`}`;
     const same = JSON.stringify([o.file, table, key, attrs.columns, room, o.poll]);
-    this.file = join(same, o.file, this, o.poll, (db) => ({
+    this.file = where.sqlite.join(same, o.file, this, o.poll, (db) => ({
       own: {
         asked: new Map(),
         all: db.prepare(`SELECT ${names} ${this.from} ORDER BY rowid`),
@@ -149,7 +146,7 @@ export class Sqlite extends Component {
       rows = this.asked(`SELECT ${names} ${this.from}${filter} ORDER BY ${sort} LIMIT ? OFFSET ?`).all(...args, limit, offset);
     return { rows: rows.map((r) => this.code.out(r)), total: total ? (this.asked(`SELECT count(*) AS n ${this.from}${filter}`).get(...args)!.n as number) : null };
   }
-  private asked(sql: string): StatementSync {
+  private asked(sql: string): Statement {
     const { asked } = this.file.own;
     let s = asked.get(sql);
     if (!s) {
@@ -166,7 +163,7 @@ export class Sqlite extends Component {
       const now = one.get(...this.mine, key);
       if (JSON.stringify(now && this.code.in(now)) !== JSON.stringify(was && this.code.in(was))) throw stale();
     };
-    together(this.file.db, () => {
+    this.file.db.together(() => {
       for (const { key, was } of del) {
         check(key, was);
         remove.run(...this.mine, key as any);

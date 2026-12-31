@@ -4,7 +4,8 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type WebSocket, WebSocketServer } from "ws";
 import type { App } from "../app.js";
-import { BEAT, FRAME, HOST, PORT, untilEnd } from "../open.js";
+import { FRAME } from "../base.js";
+import { BEAT, HOST, PORT, untilEnd } from "../open.js";
 
 /** `req` as a `Request`; null when it is none (a Host that is not one). */
 function asRequest(req: IncomingMessage): Request | null {

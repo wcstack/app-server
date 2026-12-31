@@ -1,7 +1,5 @@
-import type { StatementSync } from "node:sqlite";
 import { type Attrs, amount, Component, DAY, declare, filled, type Here, refused, stale, type Where } from "../base.js";
-import { place } from "../place.js";
-import { type Joined, join, type Member, nobody, together } from "./database.js";
+import { type Databases, type Joined, type Member, nobody, type Statement } from "./database.js";
 
 interface Options {
   file: string;
@@ -11,12 +9,13 @@ interface Options {
   poll: number;
 }
 interface Statements {
-  get: StatementSync;
-  put: StatementSync;
-  use: StatementSync;
-  del: StatementSync;
-  old: StatementSync;
-  rooms: StatementSync;
+  get: Statement;
+  put: Statement;
+  use: Statement;
+  del: Statement;
+  old: Statement;
+  rooms: Statement;
+  first: Statement;
 }
 
 /** What a kept text is in the state at `name`. undefined: nothing is kept, or nothing that can be used, and the state has what it starts with. */
@@ -47,23 +46,25 @@ export class Session extends Component {
     if (where.room === null) no("this app has no rooms: <wcs-server-file>");
     if (path?.includes("{room}")) no("one file for all of them: without {room}");
     return {
-      file: place(path, where, null, false, no),
+      file: where.sqlite.place(path, where, no),
       keep: amount(days, 30, no, "days") * DAY,
       max: amount(max, 262_144, no, "max"),
       poll: amount(poll, 1000, no, "poll"),
     };
   }
-  private static join(o: Options, member: Member): Joined<Statements> {
-    return join(JSON.stringify([o.file, o.keep, o.poll]), o.file, member, o.poll, (db) => {
-      db.exec(`CREATE TABLE IF NOT EXISTS session (id text not null, name text not null, value text not null, used integer not null, PRIMARY KEY (id, name)) WITHOUT ROWID;
-        CREATE INDEX IF NOT EXISTS session_used ON session (used)`);
+  private static join(o: Options, at: Databases, member: Member): Joined<Statements> {
+    return at.join(JSON.stringify([o.file, o.keep, o.poll]), o.file, member, o.poll, (db) => {
+      const t = `${at.own}session`;
+      db.exec(`CREATE TABLE IF NOT EXISTS ${t} (id text not null, name text not null, value text not null, used integer not null, PRIMARY KEY (id, name)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS ${t}_used ON ${t} (used)`);
       const own = {
-        get: db.prepare("SELECT value FROM session WHERE id = ? AND name = ? AND used > ?"),
-        put: db.prepare("INSERT INTO session (id, name, value, used) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value, used = excluded.used"),
-        use: db.prepare("UPDATE session SET used = ? WHERE id = ? AND name = ?"),
-        del: db.prepare("DELETE FROM session WHERE id = ? AND name = ?"),
-        old: db.prepare("DELETE FROM session WHERE used <= ?"),
-        rooms: db.prepare("SELECT DISTINCT id FROM session WHERE used > ?"),
+        get: db.prepare(`SELECT value FROM ${t} WHERE id = ? AND name = ? AND used > ?`),
+        put: db.prepare(`INSERT INTO ${t} (id, name, value, used) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value, used = excluded.used`),
+        use: db.prepare(`UPDATE ${t} SET used = ? WHERE id = ? AND name = ?`),
+        del: db.prepare(`DELETE FROM ${t} WHERE id = ? AND name = ?`),
+        old: db.prepare(`DELETE FROM ${t} WHERE used <= ?`),
+        rooms: db.prepare(`SELECT DISTINCT id FROM ${t} WHERE used > ?`),
+        first: db.prepare(`SELECT min(used) AS used FROM ${t}`),
       };
       const each = Math.min(3_600_000, o.keep / 4);
       let next = 0;
@@ -72,22 +73,26 @@ export class Session extends Component {
         tick(live) {
           if (Date.now() < next) return;
           next = Date.now() + each;
-          together(db, () => {
+          db.together(() => {
             // (first those that are here, however long: only what nobody is in is forgotten)
             for (const m of live) if (m instanceof Session) m.use();
             own.old.run(Date.now() - o.keep);
           });
+        },
+        next: () => {
+          const { used } = own.first.get();
+          return used === null ? null : Math.max(used + o.keep, next);
         },
       };
     });
   }
   /** A file that cannot be had is seen at the start. */
   static start(attrs: Attrs, where: Where): void {
-    Session.join(Session.check(attrs, where), nobody).leave(nobody);
+    Session.join(Session.check(attrs, where), where.sqlite, nobody).leave(nobody);
   }
   static rooms(attrs: Attrs, where: Where): string[] {
     const o = Session.check(attrs, where),
-      c = Session.join(o, nobody);
+      c = Session.join(o, where.sqlite, nobody);
     try {
       return c.own.rooms.all(Date.now() - o.keep).map((r) => String(r.id));
     } finally {
@@ -110,7 +115,7 @@ export class Session extends Component {
     this.name = where.bound.value!;
     this.first = where.first(this.name);
     this.revive = reviving(this.first, where, this.name);
-    this.file = Session.join(this.o, this);
+    this.file = Session.join(this.o, where.sqlite, this);
     this.text = this.read();
   }
   /** What is kept is kept longer. (What is over stays over; and the server's own clock is no visitor.) */
@@ -140,7 +145,7 @@ export class Session extends Component {
     const text = v === undefined ? null : JSON.stringify(v);
     if (text === this.text) return;
     if (text !== null && Buffer.byteLength(text) > this.o.max) throw refused("too large", `more than ${this.o.max}`);
-    together(this.file.db, () => {
+    this.file.db.together(() => {
       const now = this.read();
       if (now !== null && now !== this.text) {
         this.text = now;
