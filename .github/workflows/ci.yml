@@ -33,14 +33,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      # the packages below this one, until they are on npm (scripts/wcstack.mjs)
-      - uses: actions/cache@v4
-        with:
-          path: |
-            .wcstack/*.tgz
-            .wcstack/built
-          key: wcstack-${{ hashFiles('wcstack.json', 'scripts/wcstack.mjs') }}
-      - run: node scripts/wcstack.mjs
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
@@ -76,13 +68,6 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - uses: actions/cache@v4
-        with:
-          path: |
-            .wcstack/*.tgz
-            .wcstack/built
-          key: wcstack-${{ hashFiles('wcstack.json', 'scripts/wcstack.mjs') }}
-      - run: node scripts/wcstack.mjs
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build

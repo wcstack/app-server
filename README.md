@@ -13,7 +13,7 @@ A whole web app from four files. The page is written with [wcstack](https://gith
 
 `items` of the state is now the table `todo`. A page that changes `items` changes the table, and every open page shows it.
 
-> **Experimental.** Not on npm yet: it needs `$remote` and `@wcstack/sync`, which come with wcstack 5.5. Names may change until 1.0. 日本語: [README.ja.md](README.ja.md)
+> **Experimental.** Not on npm yet. It needs wcstack 5.5 or later. Names may change until 1.0. 日本語: [README.ja.md](README.ja.md)
 
 ## The four files
 
@@ -32,7 +32,6 @@ A whole web app from four files. The page is written with [wcstack](https://gith
 
 ```bash
 git clone https://github.com/wcstack/app-server.git && cd app-server
-node scripts/wcstack.mjs     # builds the wcstack packages it needs (until 5.5 is on npm)
 npm ci && npm run build
 TODO_HOOK_TOKEN=secret node dist/cli.js dev examples/todo    # http://localhost:3000/
 ```
@@ -248,4 +247,4 @@ With `WRANGLER=…`, the path of a `wrangler`, they run as Workers too.
 
 With `DATABASE_URL=postgres://…` the tests of PostgreSQL run too, each in a schema of its own that it drops. `S3_AT`, `GCS_AT` and `AZURE_AT` are where [versitygw](https://github.com/versity/versitygw), [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) and [Azurite](https://github.com/Azure/Azurite) listen; `.github/workflows/ci.yml` starts all of them.
 
-`wcstack.json` names the commit of wcstack it is built on. [MIT](LICENSE)
+[MIT](LICENSE)
