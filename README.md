@@ -1,0 +1,159 @@
+# @wcstack/app-server
+
+A whole web app from four files. The page is written with [wcstack](https://github.com/wcstack/wcstack)'s bindings, and so is the server's side:
+
+```html
+<!-- server.html: never sent to a browser -->
+<wcs-state src="./state.js"></wcs-state>
+<wcs-server-access src="./access.js"></wcs-server-access>
+
+<wcs-server-sqlite path="./data/todo.db" table="todo" columns="id text, title text, done boolean"
+  data-wcs="rows: items"></wcs-server-sqlite>
+```
+
+`items` of the state is now the table `todo`. A page that changes `items` changes the table, and every open page shows it.
+
+> **Experimental.** Not on npm yet: it needs `$remote` and `@wcstack/sync`, which come with wcstack 5.5. Names may change until 1.0. 日本語: [README.ja.md](README.ja.md)
+
+## The four files
+
+| File | Who reads it | What it says |
+|---|---|---|
+| `index.html` | the server draws it, the browser continues it | the page, with `data-wcs` |
+| `state.js` | both | the state; `$remote.paths` names what is shared |
+| `server.html` | the server only | where each shared path is kept, and what else happens |
+| `access.js` | the server only | who may enter, what may come in, who may change what |
+
+`public/` beside them is what a browser may fetch as it is. Nothing else in the directory is sent: a request is looked up among the files of `public/`, `state.js` and `/wcs-client.js` (this package's script for the page).
+
+[`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync) does the sharing: it judges a change, saves it, and only then sends it to the others. Use that package alone when you have a server already. This one is for when you do not want to write one.
+
+## Try it
+
+```bash
+git clone https://github.com/wcstack/app-server.git && cd app-server
+node scripts/wcstack.mjs     # builds the wcstack packages it needs (until 5.5 is on npm)
+npm ci && npm run build
+TODO_HOOK_TOKEN=secret node dist/cli.js dev examples/todo    # http://localhost:3000/
+```
+
+- [`examples/todo`](examples/todo): one list for everybody, a clock that tidies up at night, a webhook that adds a task.
+- [`examples/board`](examples/board): sign-in, two boards with members and roles, a notice in a text file, files to share.
+- [`examples/cart`](examples/cart): no sign-in; each browser has its own cart. Orders go into a table. Needs no variable, but `COUPON=…` turns the coupon on.
+
+## Commands
+
+```
+wcs-app-server dev [dir]     for writing the app: a missing table or column is made
+wcs-app-server start [dir]   for its users: a table is never changed
+wcs-app-server sql [dir]     prints the SQL that the tables still need
+```
+
+**The tables are yours.** With `start`, a table that is not as `server.html` says stops the server, and the message has the SQL that would make it so. Run it yourself, or put it into your migrations. Neither command ever changes a column's type, a key, or a row. A missing index, or a constraint the table was made without, is only a warning. (`<wcs-server-session>` keeps its values in a file of its own and makes its one table by itself.)
+
+| Variable | Meaning |
+|---|---|
+| `PORT`, `HOST` | where it listens: 3000, 127.0.0.1 |
+| `ORIGINS` | the site's own addresses, as a browser shows them: `https://shop.example`. Needed as soon as `HOST` is not this machine only. A request to another name gets 421, a connection or a form from another site 403 |
+| `RECHECK` | every how many ms each connection is looked at again (5000): somebody who signed out or left a board is let go |
+
+`GET /wcs-health` answers `ok` to anybody, and 503 once the server is ending. At SIGTERM it finishes what is under way, saves it, and lets the pages go; they connect again by themselves.
+
+## The tags
+
+Each one has `data-wcs`, without filters. A tag, an attribute or a path it does not know stops the start.
+
+| Tag | Bound member | Attributes |
+|---|---|---|
+| `<wcs-server-access>` | none | `src` (access.js), `sign-in` (where somebody unknown is sent), `unsaved` (shared paths that may be lost) |
+| `<wcs-server-sqlite>` | `rows` | `path` `table` `columns` `key` (`id`) `index` `room-column` or `shared`, `poll` |
+| `<wcs-server-session>` | `value` | `path` `days` (30) `max` `poll` |
+| `<wcs-server-file>` | `value` | `path` `type` (`json` / `text`) `readonly` `max` `poll` |
+| `<wcs-server-uploads>` | `files` | `path` `url` `accept` `max` `max-files` `max-total` `poll` |
+| `<wcs-server-directory>` | `files` | `path` `url` `accept` `max-files` `poll` |
+| `<wcs-server-env>` | `value` | `name` `type` (`text` / `number` / `flag`) `default` `public` |
+| `<wcs-server-schedule>` | `eventToken.fired` | `every` (ms), or `at` (`03:00`, the server's time) |
+| `<wcs-server-webhook>` | `eventToken.received` | `url` `token-env` `shape` |
+
+`path` is a place in the app's directory, `url` an address of the site. Only what is in `data/` is written to.
+
+**Every shared path has a place, or says that it has none.** A path of `$remote.paths` that no tag keeps, and that `unsaved` does not name, stops the start: its value would be gone when the last page is closed.
+
+### `<wcs-server-sqlite>`
+
+- Rows are saved one by one, compared with the row the change was made on. If another program changed the row meanwhile, the change is made again on the row as it is now. What other programs write is noticed within `poll` ms (500).
+- `columns="id text not null, title text check(length(title) > 0), done boolean"`: what is after the type is SQL. Each field of `access.shape` needs a column that can hold it. A value the column would turn into another is refused, not saved.
+- In an app with rooms, `room-column="board"` gives each room its own rows; `shared` gives all rooms the same.
+- `index="done; done, title"`: two indexes. The room comes before each, the key after it.
+- For a big table, name the list in `$remote.windows` and give it `t.table(…)` in `shape`: a page then has only the rows it asked for, and the table is never read whole.
+
+### `<wcs-server-session>`
+
+One value for each room, or for each browser with `mode: "single"`, forgotten when nobody has been there for `days`. For a cart or a form half filled in. An order belongs in a table.
+
+### `<wcs-server-file>`
+
+The whole value in one file, replaced at once or not at all. `./data/{room}/notice.txt` is a file for each room; `{room}` is always a directory of its own. `readonly` may be anywhere in the app.
+
+### `<wcs-server-uploads>` and `<wcs-server-directory>`
+
+`files` is a list of `{ id, name, type, size, at, owner }`. For uploads the rules of the rows are the rules of the files: `add` is an upload, `remove` a deletion, a changed `name` a new name. A page sends a form to `url` (`<wcs-upload>` or `fetch`), and reads at `url/<id>`. In the directory, the files are those somebody put there; nothing in it writes.
+
+A file is on the disk under a name the server made. Its content has to begin as its name says. What is sent back never runs as a page of the site, and only pictures are shown in place.
+
+### `<wcs-server-env>`
+
+The value is for the server's code. Bound to a shared path the server does not start, unless the tag says `public`. A key or a password has no tag: the tag that needs it takes the variable's name (`token-env`).
+
+### `<wcs-server-schedule>` and `<wcs-server-webhook>`
+
+Both raise an event that `$on` of `state.js` handles. With rooms, a clock gives each its turn, also those nobody is in. A webhook has a `Bearer` token and a shape (`receive` in access.js); the sender gets 204 only once what the handler wrote is saved. Webhooks do not work with rooms yet.
+
+## access.js
+
+```js
+export default {
+  authenticate: async (req) => ({ user: { id: "ann" } }),      // null: nobody
+  room: (user, params) => params.get("board"),                 // null: may not enter; `room: false`: no rooms
+  shape: (t) => ({ cards: t.list({ id: t.text(64), title: t.text(200), done: t.flag() }, 500) }),
+  write: { "cards.*": { add: true, remove: ({ user, row }) => row.owner === user.id || "Not yours" } },
+  commands: { clearDone: true },
+  receive: { posted: (t) => ({ title: t.text(200) }) },        // bodies of webhooks
+  routes: { "/sign-in": async (req, app) => new Response("…") },
+};
+```
+
+All but `receive` and `routes` is [`@wcstack/sync`'s `access`](https://github.com/wcstack/wcstack/tree/main/packages/sync#readme). What has no rule cannot be written. `routes` are the app's own addresses; a request that changes something reaches them from a page of this site only, and `app.recheck()` looks at every connection again at once.
+
+**Rooms are what separates people.** Everybody in a room sees all that is shared there. What only one person may see belongs in a room of its own (`mode: "single"` with `authenticate`).
+
+## The boundary
+
+The rules above are not the only thing between a browser and the server; the way it is built is meant to hold when a rule is wrong.
+
+- What comes in is never used as it came. A new value is built, field by field, from `shape`; a name that is not in it is looked up and not found.
+- No request names a file. It names an address or an id that is in a list, and the list knows the file. A link is not followed.
+- The process that serves cannot make code from a string, reach `__proto__`, change a built-in, start another process, or write outside `data/`. It checks this itself, and does not start when it does not hold.
+
+| Runtime | Kept by |
+|---|---|
+| Node.js 22.13+ | its permission model. **Recommended** |
+| Deno 2 | its permissions |
+| Bun 1.4 | nothing: Bun has none. `start` asks for `CAGE=outside`, with which you say that a container does it: read-only but for `data/`, and not as root |
+
+## What it does not do
+
+- One server for each `data/`. Two may overlap while one replaces the other. PostgreSQL, buckets and Cloudflare Workers worked in the study this comes from, and are to follow.
+- A change that touches two SQLite files is saved in one after the other. If the second refuses, the first is taken back; if the process is killed between the two, only the first has it.
+- `state.js` is one file: a page could not have what it imports.
+- No accounts and no passwords: `authenticate` asks yours.
+- `max` of an upload is 32 MB at most, and a form 16 MB, or one file.
+
+## Developing it
+
+```bash
+npm run lint && npm run typecheck && npm run test:coverage
+npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # the examples, in a real browser
+```
+
+`wcstack.json` names the commit of wcstack it is built on. [MIT](LICENSE)
