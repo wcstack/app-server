@@ -3,7 +3,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Query, RowChanges } from "@wcstack/state/hub";
 import { type Attrs, amount, Component, declare, type Here, refused, stale, type Where } from "../base.js";
 import { place } from "../place.js";
-import { type Column, columnsOf, fitting, holding, indexesOf, keysOf, lacking, named, type Spec } from "../tables.js";
+import { coding, type Column, columnsOf, fitting, holding, indexesOf, keysOf, type Lacking, lacking, named, settle, type Spec } from "../tables.js";
 import { type Joined, join, nobody, together } from "./database.js";
 
 interface Options extends Spec {
@@ -44,7 +44,7 @@ export class Sqlite extends Component {
     // (with it, who reads does not wait for who writes)
     return [...(existsSync(Sqlite.check(attrs, where).file) ? [] : ["PRAGMA journal_mode = WAL"]), ...table, ...indexes];
   }
-  private static lacking(attrs: Attrs, where: Where): ReturnType<typeof lacking> {
+  private static lacking(attrs: Attrs, where: Where): Lacking {
     const o = Sqlite.check(attrs, where),
       db = new DatabaseSync(existsSync(o.file) ? o.file : ":memory:");
     try {
@@ -54,24 +54,20 @@ export class Sqlite extends Component {
     }
   }
   /** The table is the app's own: only `dev` makes one. */
-  static start(attrs: Attrs, where: Where): void {
+  static start(attrs: Attrs, where: Where): Promise<void> {
     const o = Sqlite.check(attrs, where),
-      { table, indexes, notes } = Sqlite.lacking(attrs, where);
-    for (const n of notes) console.warn(`<wcs-server-sqlite table="${o.table}">: ${n}`);
-    if (!where.develop) {
-      if (table.length) o.no(`the table is not as server.html says. Nothing was changed; this would make it so:\n  ${[...table, ...indexes].join(";\n  ")};`);
-      for (const i of indexes) console.warn(`<wcs-server-sqlite table="${o.table}">: there is no such index: ${i};`);
-      return;
-    }
-    const c = join(`make ${o.file}`, o.file, nobody, 60_000, () => ({ own: null }));
-    try {
-      for (const q of [...table, ...indexes]) {
-        c.db.exec(q);
-        console.info(`${attrs.path}: ${q}`);
-      }
-    } finally {
-      c.leave(nobody);
-    }
+      make = (sql: string[]): void => {
+        const c = join(`make ${o.file}`, o.file, nobody, 60_000, () => ({ own: null }));
+        try {
+          for (const q of sql) {
+            c.db.exec(q);
+            console.info(`${attrs.path}: ${q}`);
+          }
+        } finally {
+          c.leave(nobody);
+        }
+      };
+    return settle(`<wcs-server-sqlite table="${o.table}">`, Sqlite.lacking(attrs, where), where.develop ? make : null, o.no);
   }
   static rooms(attrs: Attrs, where: Where): string[] {
     const o = Sqlite.check(attrs, where);
@@ -84,7 +80,8 @@ export class Sqlite extends Component {
     }
   }
 
-  private readonly columns: (Column & { maybe: boolean })[];
+  private readonly columns: Column[];
+  private readonly code: ReturnType<typeof coding>;
   private readonly key: string;
   /** (then the pages ask for what they need, and it is never read whole) */
   private readonly windowed: boolean;
@@ -98,7 +95,8 @@ export class Sqlite extends Component {
       { table, key, columns, room } = o,
       names = columns.map((c) => c.name),
       all = room === undefined ? names : [...names, room];
-    this.columns = columns.map((c) => ({ ...c, maybe: where.fields.get(c.name)?.maybe ?? false }));
+    this.columns = columns;
+    this.code = coding(columns, where.fields, Number);
     this.windowed = where.hub.isTable(where.bound.rows!);
     this.key = key;
     this.mine = room === undefined ? [] : [where.room!];
@@ -120,19 +118,13 @@ export class Sqlite extends Component {
   changed(): void {
     this.tell("rows", this.windowed ? undefined : this.rows);
   }
-  private out(r: any): any {
-    return Object.fromEntries(this.columns.map((c) => [c.name, c.flag && !(c.maybe && r[c.name] === null) ? !!r[c.name] : r[c.name]]));
-  }
-  private in(r: any): any[] {
-    return this.columns.map((c) => (c.flag && !(c.maybe && r[c.name] == null) ? +!!r[c.name] : (r[c.name] ?? null)));
-  }
   get rows(): any[] {
-    return this.file.own.all.all(...this.mine).map((r) => this.out(r));
+    return this.file.own.all.all(...this.mine).map((r) => this.code.out(r));
   }
   get(keys: any[]): any[] {
     return keys.flatMap((k) => {
       const r = this.file.own.one.get(...this.mine, k);
-      return r ? [this.out(r)] : [];
+      return r ? [this.code.out(r)] : [];
     });
   }
   /** The names in the query are the shape's (the hub made it); its values are bound, never part of the text. */
@@ -155,7 +147,7 @@ export class Sqlite extends Component {
       sort = order.length ? [...order.map(([f, d]) => f + down(d)), this.key + down(order.at(-1)![1])] : ["rowid"],
       names = this.columns.map((c) => c.name),
       rows = this.asked(`SELECT ${names} ${this.from}${filter} ORDER BY ${sort} LIMIT ? OFFSET ?`).all(...args, limit, offset);
-    return { rows: rows.map((r) => this.out(r)), total: total ? (this.asked(`SELECT count(*) AS n ${this.from}${filter}`).get(...args)!.n as number) : null };
+    return { rows: rows.map((r) => this.code.out(r)), total: total ? (this.asked(`SELECT count(*) AS n ${this.from}${filter}`).get(...args)!.n as number) : null };
   }
   private asked(sql: string): StatementSync {
     const { asked } = this.file.own;
@@ -172,7 +164,7 @@ export class Sqlite extends Component {
     // (what is compared here is what is replaced: nobody else writes in between)
     const check = (key: any, was: any): void => {
       const now = one.get(...this.mine, key);
-      if (JSON.stringify(now && this.in(now)) !== JSON.stringify(was && this.in(was))) throw stale();
+      if (JSON.stringify(now && this.code.in(now)) !== JSON.stringify(was && this.code.in(was))) throw stale();
     };
     together(this.file.db, () => {
       for (const { key, was } of del) {
@@ -181,7 +173,7 @@ export class Sqlite extends Component {
       }
       for (const { row, was } of put) {
         check(row[this.key], was);
-        const given = this.in(row);
+        const given = this.code.in(row);
         insert.run(...given, ...this.mine);
         // (a column may make something else of it: 5 is "5.0" in one of text)
         const kept = one.get(...this.mine, given[this.columns.findIndex((c) => c.name === this.key)]),

@@ -21,6 +21,13 @@ jobs:
       fail-fast: false
       matrix:
         node: [22, 24]
+    services: &postgres
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,11 +47,14 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:coverage
+        env:
+          DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
 
   # the examples in a real browser, on each runtime
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services: *postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,3 +77,4 @@ jobs:
       - run: npm run test:e2e
         env:
           RUNTIMES: node,bun,deno
+          DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres

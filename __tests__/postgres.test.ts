@@ -1,10 +1,11 @@
 /** `DATABASE_URL=postgres://… npm test`。テストごとに自分のスキーマを作り、終わったら消す。 */
+import { readFileSync } from "node:fs";
 import net from "node:net";
 import pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../src/app.js";
 import { Links } from "../src/components/links.js";
-import { optionsOf, printSql } from "../src/open.js";
+import { printSql } from "../src/open.js";
 import { ACCESS, ALONE, dial, endAll, fails, files, type Files, get, item, nap, type Page, quiet, request, RULES, SQLITE, start, STATE, until } from "./support.js";
 
 const URL_ = process.env.DATABASE_URL;
@@ -103,6 +104,12 @@ describe.skipIf(!URL_)("<wcs-server-postgres>", () => {
     await q("INSERT INTO item (id, text, done) VALUES ('2', 'by hand', true)");
     await q("SELECT pg_notify('wcs_state', '- item')");
     expect(await until(() => JSON.stringify(a.got).includes("by hand"))).toBe(true);
+    // README のトリガーがあれば、どのプログラムの変更も届く
+    const [, sql] = /```sql\n([^]*?)```/.exec(readFileSync(new URL("../README.md", import.meta.url), "utf8"))!;
+    await q(sql!.replace(" orders ", " item "));
+    await q("INSERT INTO item (id, text, done) VALUES ('3', 'by a trigger', true)");
+    expect(await until(() => JSON.stringify(a.got).includes("by a trigger"))).toBe(true);
+    await q("DROP TRIGGER wcs_tell ON item");
     await q("UPDATE item SET text = 'theirs' WHERE id = '1'");
     expect(await a.push(["=", ["items", ["id", "1"], "done"], true])).toMatchObject({ ok: true });
     expect((await rows())[0]).toEqual(item("1", "theirs", true));
@@ -151,6 +158,9 @@ describe.skipIf(!URL_)("<wcs-server-postgres>", () => {
     expect(await ask({})).toBe("dacb 4");
     expect(await ask({ where: { done: true }, order: ["text"] })).toBe("ab 2");
     expect(await ask({ where: { text: { contains: "%X" } }, order: ["text"] })).toBe("abcd 4");
+    await q("INSERT INTO item (id, text, done) VALUES ('e', 'École', true)");
+    expect(await ask({ where: { text: { contains: "éCOLE" } } })).toBe("e 1");
+    await q("DELETE FROM item WHERE id = 'e'");
     expect(await ask({ where: { text: { from: "b", to: "d" } }, order: ["text"] })).toBe("bc 2");
     expect((await get(app, "/", "ann")).status).toBe(200);
     a.got.length = 0;
@@ -177,6 +187,33 @@ describe.skipIf(!URL_)("<wcs-server-postgres>", () => {
     expect((await seen(await start(one()))).map((r) => r.id)).toEqual(["a", "b", "￿", "😀"]);
     expect((await a.open()).items.map((r: any) => r.id)).toEqual(["a", "b", "￿", "😀"]);
     expect(await a.push(["=", ["items", ["id", "a"], "text"], "A"])).toEqual(no);
+  });
+  it("データベースの側がほかの行も変えたら、書いたサーバーにも見える。消させない表では、消えたことにならない", async () => {
+    await begin();
+    quiet("warn");
+    await q("CREATE TABLE item (id text PRIMARY KEY, text text REFERENCES item ON DELETE CASCADE, done boolean)");
+    const a = await enter(await start(one()));
+    quiet();
+    await q("INSERT INTO item VALUES ('top', NULL, false), ('leaf', 'top', false)");
+    const b = await enter(await start(one({ "access.js": ALONE.replace("text: t.text(50)", "text: t.maybe(t.text(50))") })));
+    expect(await b.remove("items", "top")).toMatchObject({ ok: true });
+    expect(await until(async () => !(await b.open()).items.length)).toBe(true);
+    await q("CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$; CREATE TRIGGER keep BEFORE DELETE ON item FOR EACH ROW EXECUTE FUNCTION keep()");
+    await q("INSERT INTO item VALUES ('x', 'x', false)");
+    await q("SELECT pg_notify('wcs_state', '- item')");
+    expect(await until(async () => (await a.open()).items.length)).toBe(true);
+    expect(await a.remove("items", "x")).toMatchObject({ ok: false });
+    expect((await a.open()).items).toHaveLength(1);
+  });
+  it("待たされた保存は、いつまでも待たずに断る", async () => {
+    await begin();
+    const a = await enter(await start(one()));
+    quiet();
+    await a.add("items", item("1"));
+    await q("BEGIN");
+    await q("SELECT 1 FROM item FOR UPDATE");
+    expect(await a.push(["=", ["items", ["id", "1"], "text"], "x"])).toEqual({ ok: false, reason: "not saved: unavailable" });
+    await q("ROLLBACK");
   });
   it("サーバー自身のコードが書いた、PostgreSQL がそのまま持てない文字は断る", async () => {
     await begin();
@@ -248,6 +285,9 @@ describe.skipIf(!URL_)("今ある PostgreSQL の表", () => {
   it.each([
     ["CREATE TABLE item (id text, text text, done boolean)", /it needs the key \(id\)/],
     ["CREATE TABLE item (id text, text text, done boolean); CREATE UNIQUE INDEX u ON item (id) WHERE done", /it needs the key/],
+    ["CREATE TABLE item (id text UNIQUE, text text, done boolean)", /None may be null/],
+    ["CREATE COLLATION low (provider = icu, locale = 'und-u-ks-level2', deterministic = false); CREATE TABLE item (id text COLLATE low PRIMARY KEY, text text, done boolean)", /two texts are the same/],
+    ["CREATE TABLE item (id text PRIMARY KEY, text text[], done boolean)", /"text" is text\[\]/],
     ["CREATE TABLE item (id uuid PRIMARY KEY, text text, done boolean)", /"id" is uuid, and columns= says text/],
     ["CREATE TABLE item (id text PRIMARY KEY, text text GENERATED ALWAYS AS ('x') STORED, done boolean)", /the database fills in/],
     ["CREATE TABLE item (id text PRIMARY KEY, text text, done boolean, other text NOT NULL)", /"other" is not in columns=/],
@@ -278,6 +318,9 @@ describe.skipIf(!URL_)("今ある PostgreSQL の表", () => {
     expect(await why(PG.replace('table="item"', 'table="item; DROP TABLE x"'))).toMatch(/is not a name/);
     expect(await why(PG.replace("text text", "text varchar(20)"))).toMatch(/a column is text, integer, real, boolean/);
     expect(await why(PG.replace("text text", "text text, wcs_at integer"))).toMatch(/this tag's own/);
+    expect(await why(PG.replace('"item"', `"${"t".repeat(60)}" index="done"`))).toMatch(/longer than a name may be/);
+    process.env.TEST_BAD = "postgres://u:s3cret@h/x?sslrootcert=/no/such.pem";
+    expect(await why(PG.replace("TEST_DB", "TEST_BAD"))).toMatch(/TEST_BAD: \/no\/such\.pem cannot be read \(ENOENT\)/);
     expect(await why(PG.replace("text text", "text integer"), { "access.js": ALONE.replace("text: t.text(50)", "text: t.number()") })).toMatch(/access\.shape says number: real/);
   });
 });
@@ -343,7 +386,7 @@ describe.skipIf(!URL_)("データベースのあるアプリは、何台でも�
       ears.clear();
       mute = false;
       expect(await until(() => changed.mock.calls.length === 2)).toBe(true);
-      expect(said.join()).toMatch(/the connection that listens is gone: no answer/);
+      expect(said.join()).toMatch(/the connection that listens is gone: Query read timeout/);
     } finally {
       await links.end();
       relay.close();
@@ -415,6 +458,25 @@ describe.skipIf(!URL_)("<wcs-server-session url-env>", () => {
       expect(await kept()).toContainEqual({ value: { n: i + 1, text: `t${i}` } });
     }
   });
+  it("ほかのサーバーが取り消した値、形の合わない値は、始めの値に戻る", async () => {
+    await begin();
+    const dir = files(single),
+      app = await start(dir),
+      p = await (await browser(app)).to(app);
+    await p.open();
+    await p.set("cart.n", 7);
+    await q("DELETE FROM kept");
+    await q("SELECT pg_notify('wcs_state', '- kept')");
+    expect(await until(async () => (await p.open()).cart.n === 0)).toBe(true);
+    expect(await p.set("cart.text", "x")).toMatchObject({ ok: true });
+    expect(await kept()).toEqual([{ value: { n: 0, text: "x" } }]);
+    const said = quiet();
+    await q(`UPDATE kept SET value = '{"n":"a text"}'`);
+    await q("SELECT pg_notify('wcs_state', '- kept')");
+    expect(await until(() => said.length)).toBe(true);
+    expect(await p.set("cart.n", 5)).toMatchObject({ ok: true });
+    expect(await kept()).toEqual([{ value: { n: 5, text: "" } }]);
+  });
   it("誰も来ないまま days が過ぎると忘れる。来ている間は忘れない", async () => {
     await begin();
     const dir = files(single),
@@ -447,11 +509,12 @@ describe.skipIf(!URL_)("<wcs-server-session url-env>", () => {
     expect(await fails(() => start(files({ ...single, "server.html": MANY + SESSION.replace('table="kept"', "") })))).toMatch(/is not a name/);
     await q("CREATE TABLE users (id text)");
     expect(await fails(() => start(files({ ...single, "server.html": MANY + SESSION.replace("kept", "users") })))).toMatch(/this table is something else \(id text\)/);
+    await q("ALTER TABLE kept DROP CONSTRAINT kept_pkey");
+    expect(await fails(() => start(dir))).toMatch(/no key \(id, name\)/);
     expect(await fails(() => start(files({ ...single, "access.js": `export default { authenticate: () => null, room: false, shape: (t) => ({ cart: { n: t.integer(), text: t.text() } }), write: ["cart"] };` })))).toMatch(/this app has no rooms/);
   });
-  it("optionsOf: 始まらなかったサーバーは、接続を残さない", async () => {
+  it("始まらなかったサーバーは、接続を残さない", async () => {
     await begin();
-    expect(optionsOf(files(), true).develop).toBe(true);
     await fails(() => start(many({ "server.html": MANY + PG.replace("text text", "text integer") })));
     expect(await until(async () => !(await q("SELECT 1 FROM pg_stat_activity WHERE application_name = 'wcstack' AND query NOT LIKE '%unused%'")).length)).toBe(true);
   });

@@ -49,12 +49,13 @@ wcs-app-server start [dir]   使ってもらうとき: 表は変えない
 wcs-app-server sql [dir]     表にまだ要るSQLを表示する
 ```
 
-**表はあなたのものです。** `start` は、表が `server.html` のとおりでなければ止まり、そうするためのSQLを示します。自分で実行するか、マイグレーションに入れてください。列の型、キー、行は、どちらのコマンドも変えません。足りない索引と、表を作ったときに無かった制約は、知らせるだけです。(`<wcs-server-session>` は自分専用のファイルに値を置き、その一つの表は自分で作ります。)
+**表はあなたのものです。** `start` は、表が `server.html` のとおりでなければ止まり、そうするためのSQLを示します。自分で実行するか、マイグレーションに入れてください(PostgreSQLでも、`start` に表を作る権限は要りません)。列の型、キー、行は、どちらのコマンドも変えません。足りない索引と、表を作ったときに無かった制約は、知らせるだけです。(`<wcs-server-session path>` は自分専用のファイルに値を置き、その一つの表は自分で作ります。`url-env` のときは、ほかと同じくあなたの表です。)
 
 | 環境変数 | 意味 |
 |---|---|
 | `PORT`、`HOST` | 待ち受ける場所。3000、127.0.0.1 |
 | `ORIGINS` | ブラウザーに出る、このサイトの住所(`https://shop.example`)。`HOST` をこのマシンの外に開くなら必須。別の名前へのリクエストは421、別のサイトからの接続やフォームは403になる |
+| `PG_CONNECTIONS` | サーバー1台が一つのPostgreSQLに持つ接続の上限(8)。ほかに、知らせを聞く接続が一つ |
 | `RECHECK` | つながっている人を確かめ直す間隔(5000ミリ秒)。サインアウトした人や、掲示板から外れた人の接続を切る |
 
 `GET /wcs-health` は、だれにでも `ok` と答え、終わりかけているときは503を返します。SIGTERMを受けると、始まっている仕事を終えて保存し、ページの接続を切ります。ページは自分でつなぎ直します。
@@ -65,9 +66,10 @@ wcs-app-server sql [dir]     表にまだ要るSQLを表示する
 
 | タグ | つなぐもの | 属性 |
 |---|---|---|
-| `<wcs-server-access>` | なし | `src`(access.js)、`sign-in`(知らない人を送る先)、`unsaved`(失われてよい共有パス) |
+| `<wcs-server-access>` | なし | `src`(access.js)、`sign-in`(知らない人を送る先)、`unsaved`(失われてよい共有パス)、`instances="one"`([何台ものサーバーで動かす](#何台ものサーバーで動かす)) |
 | `<wcs-server-sqlite>` | `rows` | `path` `table` `columns` `key`(`id`) `index`、`room-column` か `shared`、`poll` |
-| `<wcs-server-session>` | `value` | `path` `days`(30) `max` `poll` |
+| `<wcs-server-postgres>` | `rows` | `url-env` `table` `columns` `key`(`id`) `index`、`room-column` か `shared` |
+| `<wcs-server-session>` | `value` | `path` `poll` か、`url-env` `table`。`days`(30) `max` |
 | `<wcs-server-file>` | `value` | `path` `type`(`json` / `text`) `readonly` `max` `poll` |
 | `<wcs-server-uploads>` | `files` | `path` `url` `accept` `max` `max-files` `max-total` `poll` |
 | `<wcs-server-directory>` | `files` | `path` `url` `accept` `max-files` `poll` |
@@ -86,6 +88,40 @@ wcs-app-server sql [dir]     表にまだ要るSQLを表示する
 - 部屋のあるアプリでは、`room-column="board"` で部屋ごとの行になり、`shared` でどの部屋も同じ行になります。
 - `index="done; done, title"` は、索引が二つです。それぞれ、前に部屋、後ろにキーが付きます。
 - 大きな表では、一覧を `$remote.windows` に書き、`shape` で `t.table(…)` を使います。ページは尋ねた行だけを持ち、表の全体が読まれることはありません。
+
+### `<wcs-server-postgres>`
+
+同じことを、PostgreSQLでします。`url-env` は、住所(`postgres://user:password@host:5432/name?sslmode=verify-full`)の入った環境変数の名前です。住所そのものは `server.html` に書きません。
+
+- 列の型は `text`、`integer`(64ビット)、`real`、`boolean` です。すでにある表なら、`varchar`、`smallint`、`real` の列でもかまいません。
+- 表には、`key` と部屋の列だけのキーが要ります。主キーか、nullにならない列の一意索引です。
+- 表に `wcs_at bigint GENERATED ALWAYS AS IDENTITY` の列があれば、行は作られた順に並びます(`dev` が作る表にはあります)。なければ、キーの順です。
+- トリガーや制約が断ったものは、保存されません。トリガーが途中で書き換えるものも同じです。トリガーがほかの行を変えたときは、読み直します。
+
+ほかのプログラムが表に書いたら、そのことを知らせてもらう必要があります。知らせがないと、ページに出るのは次の変更のときです。トリガーを一つ置けば、どのプログラムの分も知らされます。
+
+```sql
+CREATE FUNCTION wcs_tell() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  IF current_setting('application_name') <> 'wcstack' OR pg_trigger_depth() > 1 THEN PERFORM pg_notify('wcs_state', '- ' || TG_TABLE_NAME); END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER wcs_tell AFTER INSERT OR UPDATE OR DELETE ON orders FOR EACH STATEMENT EXECUTE FUNCTION wcs_tell();
+```
+
+### 何台ものサーバーで動かす
+
+`server.html` に `url-env` があれば、同じアプリをロードバランサーの後ろの何台のサーバーでも動かせます。一台が保存したものは、ほかのサーバーにつながっているページにもすぐ届きます。[`examples/cart`](examples/cart) なら、二つのタグをこう変えます。
+
+```html
+<wcs-server-session url-env="DATABASE_URL" table="cart_session" data-wcs="value: cart"></wcs-server-session>
+<wcs-server-postgres url-env="DATABASE_URL" table="orders" room-column="buyer" columns="id text not null, total integer not null, at integer not null"
+  data-wcs="rows: orders"></wcs-server-postgres>
+```
+
+- 一台だけが持つことになるものがあると、始まりません。`data/` の中のもの、`unsaved` のパス、`<wcs-server-schedule>` です。値はデータベースに置き、時計は外の一つ(クラウドのスケジューラーなど)から `<wcs-server-webhook>` を呼んでください。サーバーがいつも一台だけなら、`<wcs-server-access instances="one">` と書けば、どれもPostgreSQLと一緒に使えます。
+- `access.js` が自分で持っているものは、この検査では見つかりません。`examples/board` のようにサインインを `Map` に置いているなら、データベースか署名したクッキーに移してください。
+- サーバーどうしは `LISTEN` と `NOTIFY` で知らせ合います。PgBouncerなどの接続プールではなく、データベース自身の住所を書いてください。
+- データベースにつながらなくなっても、サーバーは動き続けます。その間の変更は断り(`not saved: unavailable`)、つながったら、聞き逃した分を読み直します。
 
 ### `<wcs-server-session>`
 
@@ -143,8 +179,9 @@ export default {
 
 ## しないこと
 
-- 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。PostgreSQL、バケット、Cloudflare Workersは、もとになった研究では動いていて、これから入れます。
-- 二つのSQLiteファイルにまたがる変更は、順に保存します。後のほうが断れば、先のほうも元に戻します。その間にプロセスが強制的に止められると、先のほうにだけ残ります。
+- 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。uploadsは `data/` を使うので、それのあるアプリは一台で動かします。バケットとCloudflare Workersは、もとになった研究では動いていて、これから入れます。
+- PostgreSQLは、一台のマシンの上で試しただけです。クラウドではまだ試していません。
+- 二つの表やファイルにまたがる変更は、順に保存します。後のほうが断れば、先のほうも元に戻します。その間にプロセスが強制的に止められると、先のほうにだけ残ります。
 - `state.js` は一つのファイルです。importしたものは、ページに届きません。
 - アカウントとパスワードの仕組みはありません。`authenticate` が、あなたの仕組みに尋ねます。
 - 送るファイルの `max` は32MBまでです。一度に送るフォームは、16MBか、ファイル一つ分までです。
@@ -155,5 +192,7 @@ export default {
 npm run lint && npm run typecheck && npm run test:coverage
 npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # 例を、実際のブラウザーで
 ```
+
+`DATABASE_URL=postgres://…` があると、PostgreSQLのテストも動きます。どのテストも自分のスキーマを作り、終わったら消します。
 
 土台にするwcstackのコミットは `wcstack.json` にあります。[MIT](LICENSE)

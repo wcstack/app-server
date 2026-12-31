@@ -31,7 +31,8 @@
     "state",
     "server",
     "realtime",
-    "sqlite"
+    "sqlite",
+    "postgresql"
   ],
   "author": "mogera551",
   "homepage": "https://wcstack.github.io",

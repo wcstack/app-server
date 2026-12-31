@@ -49,12 +49,13 @@ wcs-app-server start [dir]   for its users: a table is never changed
 wcs-app-server sql [dir]     prints the SQL that the tables still need
 ```
 
-**The tables are yours.** With `start`, a table that is not as `server.html` says stops the server, and the message has the SQL that would make it so. Run it yourself, or put it into your migrations. Neither command ever changes a column's type, a key, or a row. A missing index, or a constraint the table was made without, is only a warning. (`<wcs-server-session>` keeps its values in a file of its own and makes its one table by itself.)
+**The tables are yours.** With `start`, a table that is not as `server.html` says stops the server, and the message has the SQL that would make it so. Run it yourself, or put it into your migrations. (With PostgreSQL `start` needs no right to make anything.) Neither command ever changes a column's type, a key, or a row. A missing index, or a constraint the table was made without, is only a warning. (`<wcs-server-session path>` keeps its values in a file of its own and makes its one table by itself; with `url-env` its table is yours like the others.)
 
 | Variable | Meaning |
 |---|---|
 | `PORT`, `HOST` | where it listens: 3000, 127.0.0.1 |
 | `ORIGINS` | the site's own addresses, as a browser shows them: `https://shop.example`. Needed as soon as `HOST` is not this machine only. A request to another name gets 421, a connection or a form from another site 403 |
+| `PG_CONNECTIONS` | how many connections each server has to a PostgreSQL at most (8), and one more that listens |
 | `RECHECK` | every how many ms each connection is looked at again (5000): somebody who signed out or left a board is let go |
 
 `GET /wcs-health` answers `ok` to anybody, and 503 once the server is ending. At SIGTERM it finishes what is under way, saves it, and lets the pages go; they connect again by themselves.
@@ -65,9 +66,10 @@ Each one has `data-wcs`, without filters. A tag, an attribute or a path it does 
 
 | Tag | Bound member | Attributes |
 |---|---|---|
-| `<wcs-server-access>` | none | `src` (access.js), `sign-in` (where somebody unknown is sent), `unsaved` (shared paths that may be lost) |
+| `<wcs-server-access>` | none | `src` (access.js), `sign-in` (where somebody unknown is sent), `unsaved` (shared paths that may be lost), `instances="one"` (see [several servers](#several-servers)) |
 | `<wcs-server-sqlite>` | `rows` | `path` `table` `columns` `key` (`id`) `index` `room-column` or `shared`, `poll` |
-| `<wcs-server-session>` | `value` | `path` `days` (30) `max` `poll` |
+| `<wcs-server-postgres>` | `rows` | `url-env` `table` `columns` `key` (`id`) `index`, `room-column` or `shared` |
+| `<wcs-server-session>` | `value` | `path` `poll`, or `url-env` `table`; `days` (30) `max` |
 | `<wcs-server-file>` | `value` | `path` `type` (`json` / `text`) `readonly` `max` `poll` |
 | `<wcs-server-uploads>` | `files` | `path` `url` `accept` `max` `max-files` `max-total` `poll` |
 | `<wcs-server-directory>` | `files` | `path` `url` `accept` `max-files` `poll` |
@@ -86,6 +88,40 @@ Each one has `data-wcs`, without filters. A tag, an attribute or a path it does 
 - In an app with rooms, `room-column="board"` gives each room its own rows; `shared` gives all rooms the same.
 - `index="done; done, title"`: two indexes. The room comes before each, the key after it.
 - For a big table, name the list in `$remote.windows` and give it `t.table(…)` in `shape`: a page then has only the rows it asked for, and the table is never read whole.
+
+### `<wcs-server-postgres>`
+
+The same, in PostgreSQL. `url-env` is the name of the variable that has the address (`postgres://user:password@host:5432/name?sslmode=verify-full`); the address itself is never in `server.html`.
+
+- A column is `text`, `integer` (64 bits), `real` or `boolean`. In a table that is there already, `varchar`, `smallint` and `real` will do as well.
+- The table needs a key of just `key` and the room's column: its primary key, or a unique index over columns that are not null.
+- The rows come in the order they were made in when the table has `wcs_at bigint GENERATED ALWAYS AS IDENTITY`, as those that `dev` makes; in the order of their key otherwise.
+- What a trigger or a constraint refuses is not saved, and neither is what a trigger changes on its way in. What it does to other rows is read again.
+
+Another program that writes to the table has to say so, or the pages see it only with the next change. A trigger does it for all programs:
+
+```sql
+CREATE FUNCTION wcs_tell() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  IF current_setting('application_name') <> 'wcstack' OR pg_trigger_depth() > 1 THEN PERFORM pg_notify('wcs_state', '- ' || TG_TABLE_NAME); END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER wcs_tell AFTER INSERT OR UPDATE OR DELETE ON orders FOR EACH STATEMENT EXECUTE FUNCTION wcs_tell();
+```
+
+### Several servers
+
+With a `url-env` in `server.html`, any number of servers may run the app behind a load balancer; what one saves reaches the pages of the others at once. [`examples/cart`](examples/cart) needs two other tags for that:
+
+```html
+<wcs-server-session url-env="DATABASE_URL" table="cart_session" data-wcs="value: cart"></wcs-server-session>
+<wcs-server-postgres url-env="DATABASE_URL" table="orders" room-column="buyer" columns="id text not null, total integer not null, at integer not null"
+  data-wcs="rows: orders"></wcs-server-postgres>
+```
+
+- What only one server would have stops the start: anything in `data/`, a path in `unsaved`, a `<wcs-server-schedule>`. Keep it in the database, and let one clock outside (a cloud's scheduler) call a `<wcs-server-webhook>`. `<wcs-server-access instances="one">` says that there is only ever one server; then all of these work beside PostgreSQL.
+- What `access.js` keeps itself is not seen by this check. A `Map` of sign-ins, as in `examples/board`, has to be in the database or in a signed cookie.
+- The servers tell each other by `LISTEN` and `NOTIFY`, so the address has to be the database's own, not that of a pooler such as PgBouncer.
+- A server that loses the database goes on. A change is refused meanwhile (`not saved: unavailable`), and what it missed is read once the connection is back.
 
 ### `<wcs-server-session>`
 
@@ -143,8 +179,9 @@ The rules above are not the only thing between a browser and the server; the way
 
 ## What it does not do
 
-- One server for each `data/`. Two may overlap while one replaces the other. PostgreSQL, buckets and Cloudflare Workers worked in the study this comes from, and are to follow.
-- A change that touches two SQLite files is saved in one after the other. If the second refuses, the first is taken back; if the process is killed between the two, only the first has it.
+- One server for each `data/`. Two may overlap while one replaces the other. Uploads need `data/`, so an app with them runs on one server. Buckets and Cloudflare Workers worked in the study this comes from, and are to follow.
+- PostgreSQL has been tried here on one machine, not yet at a cloud.
+- A change that touches two tables or files is saved in one after the other. If the second refuses, the first is taken back; if the process is killed between the two, only the first has it.
 - `state.js` is one file: a page could not have what it imports.
 - No accounts and no passwords: `authenticate` asks yours.
 - `max` of an upload is 32 MB at most, and a form 16 MB, or one file.
@@ -155,5 +192,7 @@ The rules above are not the only thing between a browser and the server; the way
 npm run lint && npm run typecheck && npm run test:coverage
 npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # the examples, in a real browser
 ```
+
+With `DATABASE_URL=postgres://…` the tests of PostgreSQL run too, each in a schema of its own that it drops.
 
 `wcstack.json` names the commit of wcstack it is built on. [MIT](LICENSE)

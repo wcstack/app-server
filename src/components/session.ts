@@ -19,9 +19,8 @@ interface Statements {
   rooms: StatementSync;
 }
 
-/** What a kept text is in the state at `name`. undefined: nothing is kept, and the state has what it starts with. */
-export function reviving({ first, hub }: Here, name: string): (text: string | null) => unknown {
-  const start = first(name);
+/** What a kept text is in the state at `name`. undefined: nothing is kept, or nothing that can be used, and the state has what it starts with. */
+export function reviving(start: unknown, { hub }: Here, name: string): (text: string | null) => unknown {
   return (text) => {
     if (text === null) return undefined;
     const v = filled(start, JSON.parse(text));
@@ -99,6 +98,7 @@ export class Session extends Component {
   private readonly o: Options;
   private readonly room: string;
   private readonly name: string;
+  private readonly first: unknown;
   private readonly revive: (text: string | null) => unknown;
   private readonly file: Joined<Statements>;
   private text: string | null;
@@ -108,7 +108,8 @@ export class Session extends Component {
     this.o = Session.check(attrs, where);
     this.room = where.room!;
     this.name = where.bound.value!;
-    this.revive = reviving(where, this.name);
+    this.first = where.first(this.name);
+    this.revive = reviving(this.first, where, this.name);
     this.file = Session.join(this.o, this);
     this.text = this.read();
   }
@@ -128,7 +129,8 @@ export class Session extends Component {
     const now = this.read();
     if (now === null || now === this.text) return;
     this.text = now;
-    this.tell("value", this.value);
+    // (an event has no `undefined`: the state would get a null)
+    this.tell("value", this.value ?? this.first);
   }
   get value(): unknown {
     return this.revive(this.text);
@@ -142,7 +144,7 @@ export class Session extends Component {
       const now = this.read();
       if (now !== null && now !== this.text) {
         this.text = now;
-        throw stale({ value: this.value });
+        throw stale({ value: this.value ?? this.first });
       }
       if (text === null) this.file.own.del.run(this.room, this.name);
       else this.file.own.put.run(this.room, this.name, text, Date.now());

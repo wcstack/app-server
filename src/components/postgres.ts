@@ -1,23 +1,29 @@
 import type { Query, RowChanges } from "@wcstack/state/hub";
-import { type Attrs, Component, declare, type Here, refused, stale, type Where } from "../base.js";
-import { type Column, columnsOf, fitting, holding, indexesOf, keysOf, named, type Spec } from "../tables.js";
-import { type Link, type Member, Turns } from "./links.js";
+import { type Attrs, declare, type Here, refused, stale, type Where } from "../base.js";
+import { added, coding, type Column, columnsOf, fitting, holding, indexesOf, keysOf, type Lacking, missing, named, settle, type Spec } from "../tables.js";
+import { columnsAt, indexesAt, isKey, type Link, Shared } from "./links.js";
 
-/** The types of `columns=`: how a column is made, how a value is read, and what a column that is there may be. */
-const TYPES: Record<string, { made: string; plain: string; there: RegExp }> = {
-  text: { made: 'text COLLATE "C"', plain: "text", there: /^(text|character varying)/ },
-  integer: { made: "bigint", plain: "bigint", there: /^(smallint|integer|bigint)$/ },
-  real: { made: "double precision", plain: "double precision", there: /^(real|double precision)$/ },
-  boolean: { made: "boolean", plain: "boolean", there: /^boolean$/ },
+/** The types of `columns=`, and what a column that is there may be. */
+const TYPES: Record<string, { is: string; there: RegExp }> = {
+  text: { is: "text", there: /^(text|character varying(\(\d+\))?)$/ },
+  integer: { is: "bigint", there: /^(smallint|integer|bigint)$/ },
+  real: { is: "double precision", there: /^(real|double precision)$/ },
+  boolean: { is: "boolean", there: /^boolean$/ },
 };
 /** The order the rows came in: PostgreSQL has none of its own. */
 const AT = "wcs_at",
+  /** (of a row on its way in) */
+  NTH = "wcs_n",
   AS_CAME = `"${AT}" bigint GENERATED ALWAYS AS IDENTITY`;
+/** PostgreSQL cuts a longer name off, and says nothing. */
+const LONGEST = 63;
 const q = (name: string): string => `"${name}"`;
 const typeOf = (c: Column): (typeof TYPES)[string] => TYPES[c.type.toLowerCase()]!;
 
 interface Options extends Spec {
   link: Link;
+  /** What `start` found out: whether the rows know when they came, and whether a change of one may change others (a trigger, a cascade). */
+  found: { ordered: boolean; restless: boolean };
   no(why: string): never;
 }
 /** A row, and where it is among the others: when it came, or its key. */
@@ -27,70 +33,57 @@ interface Held {
 }
 const before = (a: Held, b: Held): number => (typeof a.at === "number" ? a.at - (b.at as number) : Buffer.compare(Buffer.from(a.at), Buffer.from(b.at as string)));
 
-/** The SQL that makes the table what the tag says, as `lacking` of tables.ts; and whether its rows know when they came. */
-async function lacking({ link, no, ...spec }: Options, { fields }: Where): Promise<{ table: string[]; indexes: string[]; notes: string[]; ordered: boolean }> {
+const nameOf = ({ table, room }: Spec, x: string[]): string => [table, ...(room === undefined || x[0] === room ? [] : [room]), ...x].join("_");
+/** The SQL that makes the table what the tag says, as `lacking` of tables.ts. */
+async function lacking({ link, no, found, ...spec }: Options, { fields }: Where): Promise<Lacking> {
   const { table, columns, room } = spec,
     keys = keysOf(spec).reverse(),
     name = q(table),
     list = (names: string[]): string => names.map(q).join(", "),
-    made = (c: Column): string => `${q(c.name)} ${typeOf(c).made} ${c.rest}`.trim();
-  const [has, unique] = await Promise.all([
-    link.query(
-      `SELECT attname AS name, format_type(atttypid, atttypmod) AS type, attnotnull AS must, atthasdef AS other, attidentity AS own, attgenerated AS worked,
-        (SELECT coalesce(array_agg(contype::text), '{}') FROM pg_constraint WHERE conrelid = attrelid AND attnum = ANY(conkey)) AS rules
-      FROM pg_attribute WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped`,
-      [name],
-    ),
-    link.query(
-      `SELECT indisunique AND indisvalid AND indimmediate AND indpred IS NULL AND indexprs IS NULL AS sure, indpred IS NULL AS whole,
-        ARRAY(SELECT coalesce(attname::text, '') FROM unnest(indkey[0:indnkeyatts - 1]) WITH ORDINALITY AS k (n, i) LEFT JOIN pg_attribute ON attrelid = indrelid AND attnum = n ORDER BY i) AS names
-      FROM pg_index WHERE indrelid = to_regclass($1)`,
-      [name],
-    ),
-  ]);
+    made = (c: Column): string => `${q(c.name)} ${typeOf(c).is}${typeOf(c) === TYPES.text ? ' COLLATE "C"' : ""} ${c.rest}`.trim();
+  const [has, unique] = await Promise.all([columnsAt(link, table), indexesAt(link, table)]);
   // (the room first, the key last: as the queries filter and sort; and the empty ones first, as they ask for them)
   const indexes = spec.indexes
     .map((x) => (room === undefined ? x : [room, ...x]))
     .filter((x) => !unique.some((u) => u.whole && x.every((n, i) => u.names[i] === n)))
-    .map((x) => `CREATE INDEX ${q([table, ...x].join("_"))} ON ${name} (${[...x, spec.key].map((n) => (n === room ? q(n) : `${q(n)} NULLS FIRST`)).join(", ")})`);
+    .map((x) => `CREATE INDEX ${q(nameOf(spec, x))} ON ${name} (${[...x, spec.key].map((n) => (n === room ? q(n) : `${q(n)} NULLS FIRST`)).join(", ")})`);
   if (!has.length) {
     const all = [...columns.map(made), ...(room === undefined ? [] : [`${q(room)} text not null`]), AS_CAME];
-    return { table: [`CREATE TABLE ${name} (${all.join(", ")}, PRIMARY KEY (${list(keys)}))`], indexes, notes: [], ordered: true };
+    return { table: [`CREATE TABLE ${name} (${all.join(", ")}, PRIMARY KEY (${list(keys)}))`], indexes, notes: [] };
   }
   const by = new Map(has.map((h) => [h.name, h]));
   const type = room !== undefined && by.get(room)?.type;
   if (type && !TYPES.text!.there.test(type)) no(`its column "${room}" is ${type}: the name of a room is a text`);
-  if (!unique.some((u) => u.sure && u.names.length === keys.length && keys.every((k) => u.names.includes(k))))
-    no(`it needs the key (${keys}): ALTER TABLE ${name} ADD PRIMARY KEY (${list(keys)}), or a unique index of just these`);
+  if (!isKey(keys, has, unique))
+    no(`it needs the key (${keys}): ALTER TABLE ${name} ADD PRIMARY KEY (${list(keys)}), or a unique index of just these. None may be null, nor have a collation for which two texts are the same`);
   for (const c of columns) {
     const h = by.get(c.name);
     if (!h) continue;
     if (!typeOf(c).there.test(h.type)) no(`its column "${c.name}" is ${h.type}, and columns= says ${c.type}`);
     if (h.worked || h.own === "a") no(`its column "${c.name}" is one that the database fills in: leave it out of columns=`);
   }
-  for (const h of has)
-    if (h.must && !h.other && !h.own && h.name !== room && !columns.some((c) => c.name === h.name))
-      no(`its column "${h.name}" is not in columns=, and no row can be without it: give it a default, or let it be empty`);
-  const fresh = columns.filter((c) => !by.has(c.name));
-  const bare = fresh.find((c) => !c.flag && !/\bdefault\b/i.test(c.rest) && fields.get(c.name)?.maybe === false);
-  if (bare && (await link.query(`SELECT 1 FROM ${name} LIMIT 1`)).length)
-    no(`"${bare.name}" is new, and the rows there are have none: "${bare.name} ${bare.type} DEFAULT …", or t.maybe(…) in access.js`);
+  const { fresh, bare } = added(spec, has.map((h) => ({ name: h.name, must: h.must && !h.other && !h.own })), fields, no);
+  if (bare && (await link.query(`SELECT 1 FROM ${name} LIMIT 1`)).length) no(missing(bare));
   const notes: string[] = [];
   for (const c of columns) {
     const h = by.get(c.name),
       lost = h && ([["not null", h.must], ["default", h.other], ["check", h.rules.includes("c")], ["references", h.rules.includes("f")]] as const).find(([word, is]) => !is && new RegExp(`\\b${word.replace(" ", "\\s+")}\\b`, "i").test(c.rest));
     if (lost) notes.push(`its column "${c.name}" has no "${lost[0]}", which columns= says`);
   }
-  const ordered = by.get(AT)?.type === "bigint";
-  if (!ordered) notes.push(`its rows come in the order of "${spec.key}"; for the order they were made in: ALTER TABLE ${name} ADD COLUMN ${AS_CAME}`);
-  return { table: fresh.map((c) => `ALTER TABLE ${name} ADD COLUMN ${made(c)}`), indexes, notes, ordered };
+  const at = by.get(AT);
+  found.ordered = at?.type === "bigint" && at.must && !!(at.own || at.other);
+  // (its own triggers, and those that a foreign key with a cascade is)
+  const [t] = await link.query("SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass($1) AND NOT tgisinternal) OR EXISTS (SELECT 1 FROM pg_constraint WHERE confrelid = to_regclass($1) AND (confdeltype IN ('c', 'n', 'd') OR confupdtype IN ('c', 'n', 'd'))) AS restless", [name]);
+  found.restless = t.restless;
+  if (!found.ordered) notes.push(`its rows come in the order of "${spec.key}"; for the order they were made in: ALTER TABLE ${name} ADD COLUMN ${AS_CAME}`);
+  return { table: fresh.map((c) => `ALTER TABLE ${name} ADD COLUMN ${made(c)}`), indexes, notes };
 }
 
 /**
  * `<wcs-server-postgres url-env table key columns index room-column shared>`: `<wcs-server-sqlite>` for an app that several servers run.
  * What one of them saves the others hear of at once.
  */
-export class Postgres extends Component implements Member {
+export class Postgres extends Shared {
   static readonly attributes = ["url-env", "table", "key", "columns", "index", "room-column", "shared"];
   static readonly wcBindable = declare(["rows"], ["rows"]);
   // (`ordered`: where a row is is the database's to say, for all servers alike)
@@ -102,13 +95,17 @@ export class Postgres extends Component implements Member {
       throw new Error(`<wcs-server-postgres table="${table}">: ${why}`);
     };
     const spec = named({ table, key, columns: columnsOf(columns), indexes: indexesOf(index), room }, attrs, where, no);
+    for (const n of [table, ...spec.columns.map((c) => c.name), ...(room === undefined ? [] : [room]), ...spec.indexes.map((x) => nameOf(spec, x))]) {
+      if (n.length > LONGEST) no(`"${n}" is longer than a name may be in PostgreSQL (${LONGEST})`);
+      if (n === AT || n === NTH) no(`"${n}" is this tag's own`);
+    }
     for (const c of spec.columns) {
       if (!Object.hasOwn(TYPES, c.type.toLowerCase())) no(`"${c.name} ${c.type}": a column is ${Object.keys(TYPES).join(", ")}`);
-      if (c.name === AT) no(`"${AT}" is this tag's own`);
       if (c.type.toLowerCase() === "integer" && where.fields.get(c.name)?.kinds.includes("number")) no(`"${c.name}" is integer, and access.shape says number: real`);
     }
     holding(spec, where.fields, no);
-    return { ...spec, link: where.links.of(attrs["url-env"], no), no };
+    const link = where.links.of(attrs["url-env"], no);
+    return { ...spec, link, found: link.found(table), no };
   }
   static async sql(attrs: Attrs, where: Where): Promise<string[]> {
     const { table, indexes } = await lacking(Postgres.check(attrs, where), where);
@@ -116,67 +113,39 @@ export class Postgres extends Component implements Member {
   }
   /** The table is the app's own: only `dev` makes one. */
   static async start(attrs: Attrs, where: Where): Promise<void> {
-    const o = Postgres.check(attrs, where),
-      { table, indexes, notes, ordered } = await lacking(o, where);
-    for (const n of notes) console.warn(`<wcs-server-postgres table="${o.table}">: ${n}`);
-    if (where.develop) await o.link.make([...table, ...indexes]);
-    else {
-      if (table.length) o.no(`the table is not as server.html says. Nothing was changed; this would make it so:\n  ${[...table, ...indexes].join(";\n  ")};`);
-      for (const i of indexes) console.warn(`<wcs-server-postgres table="${o.table}">: there is no such index: ${i};`);
-    }
-    o.link.ordered.set(o.table, ordered);
+    const o = Postgres.check(attrs, where);
+    await settle(`<wcs-server-postgres table="${o.table}">`, await lacking(o, where), where.develop ? (sql) => o.link.make(sql) : null, o.no);
   }
   static async rooms(attrs: Attrs, where: Where): Promise<string[]> {
     const { link, table, room } = Postgres.check(attrs, where);
     return room === undefined ? [] : (await link.query(`SELECT DISTINCT ${q(room)} AS room FROM ${q(table)}`)).map((r) => String(r.room));
   }
 
-  readonly table: string;
-  readonly room: string | null;
-  /** Read once, and told of changes from then on. */
-  readonly ready: Promise<void>;
   private readonly o: Options;
-  private readonly columns: (Column & { maybe: boolean })[];
+  private readonly columns: Column[];
+  private readonly code: ReturnType<typeof coding>;
   private readonly names: string;
   /** (then the pages ask for what they need, and it is never read whole) */
   private readonly windowed: boolean;
-  /** Whether the rows know when they came. */
-  private readonly ordered: boolean;
-  private readonly turns = new Turns();
   private held: Held[] = [];
-  private asked = false;
-  private closed = false;
   constructor(attrs: Attrs, where: Here) {
-    super();
-    this.o = Postgres.check(attrs, where);
-    this.table = this.o.table;
-    this.room = this.o.room === undefined ? null : where.room!;
-    this.columns = this.o.columns.map((c) => ({ ...c, maybe: where.fields.get(c.name)?.maybe ?? false }));
-    this.names = this.columns.map((c) => q(c.name)).join(", ");
+    const o = Postgres.check(attrs, where);
+    super(o.link, o.table, o.room === undefined ? null : where.room);
+    this.o = o;
+    this.columns = o.columns;
+    this.code = coding(o.columns, where.fields, Boolean);
+    this.names = o.columns.map((c) => q(c.name)).join(", ");
     this.windowed = where.hub.isTable(where.bound.rows!);
-    this.ordered = this.o.link.ordered.get(this.table)!;
-    this.o.link.join(this);
-    this.ready = this.o.link.heard().then(async () => {
-      if (!this.windowed) await this.turns.take(this.read);
-    });
+  }
+  protected async begin(): Promise<void> {
+    if (!this.windowed) await this.read();
   }
   /** Another server wrote, or another room here with the same rows. */
-  changed(): void {
+  protected async look(): Promise<void> {
     if (this.windowed) return this.tell("rows");
-    if (this.asked) return;
-    this.asked = true;
-    this.turns
-      .take(async () => {
-        this.asked = false;
-        if (this.closed) return;
-        const was = JSON.stringify(this.held);
-        await this.read();
-        if (!this.closed && JSON.stringify(this.held) !== was) this.tell("rows", this.rows);
-      })
-      .catch((e) => {
-        this.o.link.say(e);
-        this.o.link.later(1000, () => this.changed());
-      });
+    const was = JSON.stringify(this.held);
+    await this.read();
+    if (!this.closed && JSON.stringify(this.held) !== was) this.tell("rows", this.rows);
   }
   /** `WHERE` of this room's rows: each room reads and writes its own only, whatever key a page sends. */
   private mine(args: unknown[]): string {
@@ -186,20 +155,17 @@ export class Postgres extends Component implements Member {
     // (left out, it would be empty after the next change of the row)
     const odd = this.columns.find((c) => typeof r[c.name] !== "boolean" && typeOf(c) !== TYPES.text && r[c.name] !== null && !Number.isFinite(r[c.name]));
     if (odd) throw new Error(`table "${this.table}": "${odd.name}" of the row "${r[this.o.key]}" is a number the state cannot hold`);
-    return Object.fromEntries(this.columns.map((c) => [c.name, c.flag && !(c.maybe && r[c.name] === null) ? !!r[c.name] : r[c.name]]));
-  }
-  private in(r: any): any[] {
-    return this.columns.map((c) => (c.flag && !(c.maybe && r[c.name] == null) ? !!r[c.name] : (r[c.name] ?? null)));
+    return this.code.out(r);
   }
   private hold(r: any): Held {
-    return { row: this.out(r), at: this.ordered ? r[AT] : r[this.o.key] };
+    return { row: this.out(r), at: this.o.found.ordered ? r[AT] : r[this.o.key] };
   }
   private readonly read = async (): Promise<void> => {
     const args: unknown[] = [],
       { key, columns } = this.o,
       text = columns.find((c) => c.name === key)!.type.toLowerCase() === "text",
-      sort = this.ordered ? q(AT) : q(key) + (text ? ' COLLATE "C"' : "");
-    const rows = await this.o.link.query(`SELECT ${this.names}${this.ordered ? `, ${q(AT)}` : ""} FROM ${q(this.table)} WHERE ${this.mine(args)} ORDER BY ${sort}`, args);
+      sort = this.o.found.ordered ? q(AT) : q(key) + (text ? ' COLLATE "C"' : "");
+    const rows = await this.o.link.query(`SELECT ${this.names}${this.o.found.ordered ? `, ${q(AT)}` : ""} FROM ${q(this.table)} WHERE ${this.mine(args)} ORDER BY ${sort}`, args);
     this.held = rows.map((r) => this.hold(r));
   };
   get rows(): any[] {
@@ -214,15 +180,16 @@ export class Postgres extends Component implements Member {
     const { link, key } = this.o,
       args: unknown[] = [],
       test = {
-        is: (f: string, v: string) => `${f} IS NOT DISTINCT FROM ${v}`,
-        contains: (f: string, v: string) => `strpos(lower(${f}), lower(${v})) > 0`,
+        is: (f: string, v: string) => `${f} = ${v}`,
+        // (as the database sees letters: with "C", the collation of the columns `dev` makes, only A to Z have a small one)
+        contains: (f: string, v: string) => `strpos(lower(${f} COLLATE "default"), lower(${v}::text COLLATE "default")) > 0`,
         from: (f: string, v: string) => `${f} >= ${v}`,
         to: (f: string, v: string) => `${f} <= ${v}`,
       };
-    const from = `FROM ${q(this.table)} WHERE ${[this.mine(args), ...where.map(([f, how, v]) => test[how](q(f), `$${args.push(v)}`))].join(" AND ")}`,
+    const from = `FROM ${q(this.table)} WHERE ${[this.mine(args), ...where.map(([f, how, v]) => (v === null ? `${q(f)} IS NULL` : test[how](q(f), `$${args.push(v)}`)))].join(" AND ")}`,
       by = (f: string, down: boolean): string => `${q(f)} ${down ? "DESC NULLS LAST" : "ASC NULLS FIRST"}`,
       // (the key last, so that a page of the list has no row twice)
-      sort = order.length ? [...order.map(([f, down]) => by(f, down)), by(key, order.at(-1)![1])].join(", ") : q(this.ordered ? AT : key);
+      sort = order.length ? [...order.map(([f, down]) => by(f, down)), by(key, order.at(-1)![1])].join(", ") : q(this.o.found.ordered ? AT : key);
     const counted = total ? link.query(`SELECT count(*) AS n ${from}`, [...args]) : null;
     const [rows, n] = await Promise.all([link.query(`SELECT ${this.names} ${from} ORDER BY ${sort} LIMIT $${args.push(limit)} OFFSET $${args.push(offset)}`, args), counted]);
     return { rows: rows.map((r) => this.out(r)), total: n && n[0].n };
@@ -232,9 +199,9 @@ export class Postgres extends Component implements Member {
     const { link, key } = this.o,
       table = q(this.table),
       at = this.columns.findIndex((c) => c.name === key),
-      as = `AS x (${this.columns.map((c) => `${q(c.name)} ${typeOf(c).plain}`).join(", ")}, wcs_n bigint)`,
-      json = (rows: any[][]): string => JSON.stringify(rows.map((r, i) => ({ ...Object.fromEntries(this.columns.map((c, k) => [c.name, r[k]])), wcs_n: i })));
-    return this.turns.take(async () => {
+      as = `AS x (${this.columns.map((c) => `${q(c.name)} ${typeOf(c).is}`).join(", ")}, ${NTH} bigint)`,
+      json = (rows: any[][]): string => JSON.stringify(rows.map((r, i) => ({ ...Object.fromEntries(this.columns.map((c, k) => [c.name, r[k]])), [NTH]: i })));
+    return this.turn(async () => {
       const now = new Map(this.held.map((h) => [h.row[key], h]));
       try {
         await link.together(this, async (run) => {
@@ -243,13 +210,14 @@ export class Postgres extends Component implements Member {
           // (what is compared here is what is replaced: nobody else writes in between. In one order, so that two servers do not wait for each other)
           const { rows } = await run(`SELECT ${this.names} FROM ${table} WHERE ${q(key)} = ANY($1) AND ${this.mine(args)} ORDER BY ${q(key)} FOR UPDATE`, args),
             there = new Map(rows.map((r) => [r[key], r]));
-          for (const [k, w] of was) if (JSON.stringify(there.has(k) && this.in(there.get(k))) !== JSON.stringify(!!w && this.in(w))) throw stale();
+          for (const [k, w] of was) if (JSON.stringify(there.has(k) && this.code.in(there.get(k))) !== JSON.stringify(!!w && this.code.in(w))) throw stale();
           if (del.length) {
             const a: unknown[] = [del.map((d) => d.key)];
-            await run(`DELETE FROM ${table} WHERE ${q(key)} = ANY($1) AND ${this.mine(a)}`, a);
+            const { rows } = await run(`DELETE FROM ${table} WHERE ${q(key)} = ANY($1) AND ${this.mine(a)} RETURNING ${q(key)}`, a);
+            if (rows.length !== del.length) throw refused("constraint", `a trigger of "${this.table}" keeps a row that was removed`);
             for (const d of del) now.delete(d.key);
           }
-          const back = this.columns.map((c) => `t.${q(c.name)}`).join(", ") + (this.ordered ? `, t.${q(AT)}` : "");
+          const back = this.columns.map((c) => `t.${q(c.name)}`).join(", ") + (this.o.found.ordered ? `, t.${q(AT)}` : "");
           /** (a column, or a trigger, may make something else of it) */
           const written = (given: any[][], rows: any[]): void => {
             const kept = new Map(rows.map((r) => [r[key], r]));
@@ -260,7 +228,7 @@ export class Postgres extends Component implements Member {
               now.set(g[at], this.hold(r));
             }
           };
-          const given = (fresh: boolean): any[][] => put.filter((p) => !p.was === fresh).map((p) => this.in(p.row)),
+          const given = (fresh: boolean): any[][] => put.filter((p) => !p.was === fresh).map((p) => this.code.in(p.row)),
             old = given(false),
             fresh = given(true);
           if (old.length && this.columns.length > 1) {
@@ -272,7 +240,7 @@ export class Postgres extends Component implements Member {
             const a: unknown[] = [json(fresh)],
               [room, value] = this.room === null ? ["", ""] : [`, ${q(this.o.room!)}`, `, $${a.push(this.room)}`];
             const { rows } = await run(
-              `INSERT INTO ${table} AS t (${this.names}${room}) SELECT ${this.columns.map((c) => `x.${q(c.name)}`).join(", ")}${value} FROM jsonb_to_recordset($1::jsonb) ${as} ORDER BY x.wcs_n ON CONFLICT (${keysOf(this.o).map(q).join(", ")}) DO NOTHING RETURNING ${back}`,
+              `INSERT INTO ${table} AS t (${this.names}${room}) SELECT ${this.columns.map((c) => `x.${q(c.name)}`).join(", ")}${value} FROM jsonb_to_recordset($1::jsonb) ${as} ORDER BY x.${NTH} ON CONFLICT (${keysOf(this.o).map(q).join(", ")}) DO NOTHING RETURNING ${back}`,
               a,
             );
             // (another server's came in this moment)
@@ -286,10 +254,7 @@ export class Postgres extends Component implements Member {
       }
       // (another server's row that came in after this one may have been heard of before)
       if (!this.windowed) this.held = [...now.values()].sort(before);
+      if (this.o.found.restless) this.changed(false);
     });
-  }
-  close(): void {
-    this.closed = true;
-    this.o.link.leave(this);
   }
 }
