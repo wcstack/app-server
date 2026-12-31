@@ -2,6 +2,7 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRemoteCoreProxy, WebSocketClientTransport } from "@wc-bindable/remote";
 import { vi } from "vitest";
 import { type App, type AppOptions, createApp } from "../src/app.js";
@@ -63,7 +64,7 @@ export function files(more: Files = {}): string {
 }
 export function copyOf(example: string): string {
   const dir = join(base, `${example}-${++count}`);
-  cpSync(new URL(`../examples/${example}`, import.meta.url).pathname, dir, { recursive: true, filter: (f) => !/\/data(\/|$)/.test(f) });
+  cpSync(fileURLToPath(new URL(`../examples/${example}`, import.meta.url)), dir, { recursive: true, filter: (f) => !/[\\/]data([\\/]|$)/.test(f) });
   mkdirSync(join(dir, "data"), { recursive: true });
   return dir;
 }

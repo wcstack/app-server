@@ -1,0 +1,60 @@
+# Publishes the version in package.json. npm knows this workflow by its file name (trusted publishing): there is no token.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: plan
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases are made from main"; exit 1; }
+          version=$(node -p "require('./package.json').version")
+          grep -qxF "## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no \"## $version\""; exit 1; }
+          if git ls-remote --exit-code --tags origin "v$version" > /dev/null; then echo "::error::v$version is tagged already: set another version in package.json"; exit 1; fi
+          npm view @wcstack/app-server version > /dev/null || { echo "::error::npm does not have the package yet: publish it once by hand, then npm trust"; exit 1; }
+          if [ -n "$(npm view "@wcstack/app-server@$version" version)" ]; then echo "::error::npm has $version already"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: [plan, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the tag and the release
+      id-token: write # npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: npm run build
+      - run: npm publish --ignore-scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          awk -v h="## $VERSION" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > /tmp/notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file /tmp/notes.md

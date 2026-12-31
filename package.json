@@ -1,7 +1,6 @@
 {
   "name": "@wcstack/app-server",
   "version": "0.1.0",
-  "private": true,
   "description": "A whole web app from server.html, index.html, state.js and access.js: the server's side written as bindings, with @wcstack/state.",
   "type": "module",
   "exports": {
@@ -21,6 +20,9 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "clean": "rimraf dist",
     "build": "rimraf dist && tsc -p tsconfig.build.json && node build-client.mjs",
@@ -28,7 +30,9 @@
     "lint": "oxlint src __tests__",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:e2e": "node e2e/run.mjs"
+    "test:e2e": "node e2e/run.mjs",
+    "test:package": "node e2e/package.mjs",
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "web-components",

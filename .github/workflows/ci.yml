@@ -5,6 +5,7 @@ on:
     branches: [main]
   push:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -86,3 +87,24 @@ jobs:
           S3_AT: http://127.0.0.1:4711
           AWS_ACCESS_KEY_ID: test
           AWS_SECRET_ACCESS_KEY: testsecret
+
+  # what npm would have, as somebody who installs it has it
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npm run build
+      - run: npm run test:package
+      # (the rest of the tests, where the disk is another; Linux has them above)
+      - if: matrix.os != 'ubuntu-latest'
+        run: npm test

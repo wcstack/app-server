@@ -1,5 +1,6 @@
 /** 送られたファイルと、置かれたファイル。 */
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../src/app.js";
 import { filesIn, hold, pace } from "../src/components/intake.js";
@@ -306,7 +307,7 @@ describe("<wcs-server-directory>", () => {
       list = async (room: string) => (await (await dial(rooms, "ann", `?room=${room}`)).open()).files.length;
     expect([await list("red"), await list("blue")]).toEqual([1, 0]);
     const dir = files(app(DIR(), {}));
-    symlinkSync("/etc", `${dir}/manuals`);
+    symlinkSync(homedir(), `${dir}/manuals`, "junction");
     expect(await fails(() => start(dir))).toMatch(/outside the app/);
   });
 });
