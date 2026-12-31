@@ -13,7 +13,7 @@ A whole web app from four files. The page is written with [wcstack](https://gith
 
 `items` of the state is now the table `todo`. A page that changes `items` changes the table, and every open page shows it.
 
-> **Experimental.** Not on npm yet. It needs wcstack 5.5 or later. Names may change until 1.0. 日本語: [README.ja.md](README.ja.md)
+> **Experimental.** Names may change until 1.0. 日本語: [README.ja.md](README.ja.md)
 
 ## The four files
 
@@ -28,15 +28,89 @@ A whole web app from four files. The page is written with [wcstack](https://gith
 
 [`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync) does the sharing: it judges a change, saves it, and only then sends it to the others. Use that package alone when you have a server already. This one is for when you do not want to write one.
 
-## Try it
+## Start
+
+In an empty directory, with Node.js 22.13 or later:
+
+```bash
+npm init -y && npm pkg set type=module
+npm install @wcstack/app-server
+```
+
+Then the four files:
+
+```html
+<!-- index.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tasks</title>
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+<wcs-state src="./state.js" enable-ssr></wcs-state>
+<form data-wcs="onsubmit#prevent: add">
+  <input aria-label="New task" data-wcs="value: draft"> <button>Add</button>
+</form>
+<ul>
+  <template data-wcs="for: items">
+    <li><label><input type="checkbox" data-wcs="checked: .done"> {{ .title }}</label></li>
+  </template>
+</ul>
+<p role="alert" data-wcs="textContent: sync.error"></p>
+</body>
+</html>
+```
+
+```js
+// state.js
+export default {
+  $remote: { paths: ["items"], status: "sync" },
+  $listKeys: { items: "id" },
+  items: [],
+  draft: "",
+  sync: { state: "connecting", error: "" },
+  add() {
+    this.items = this.items.concat({ id: crypto.randomUUID(), title: this.draft, done: false });
+    this.draft = "";
+  },
+};
+```
+
+```html
+<!-- server.html -->
+<wcs-state src="./state.js"></wcs-state>
+<wcs-server-access src="./access.js"></wcs-server-access>
+<wcs-server-sqlite path="./data/tasks.db" table="task" columns="id text not null, title text not null, done boolean"
+  data-wcs="rows: items"></wcs-server-sqlite>
+```
+
+```js
+// access.js
+export default {
+  authenticate: () => ({ user: { id: "guest" } }),   // everybody, without a sign-in
+  room: false,                                       // one list for all
+  shape: (t) => ({ items: t.list({ id: t.text(64), title: t.text(200), done: t.flag() }, 1000) }),
+  write: { "items.*": true },
+};
+```
+
+```bash
+npx wcs-app-server dev       # http://localhost:3000/
+```
+
+Open it in two windows: what one adds, the other shows. The tasks are in `data/tasks.db`.
+
+## Examples
 
 ```bash
 git clone https://github.com/wcstack/app-server.git && cd app-server
 npm ci && npm run build
-TODO_HOOK_TOKEN=secret node dist/cli.js dev examples/todo    # http://localhost:3000/
+node dist/cli.js dev examples/cart    # http://localhost:3000/
 ```
 
-- [`examples/todo`](examples/todo): one list for everybody, a clock that tidies up at night, a webhook that adds a task.
+- [`examples/todo`](examples/todo): one list for everybody, a clock that tidies up at night, a webhook that adds a task. Needs `TODO_HOOK_TOKEN`, the word the sender has to know.
 - [`examples/board`](examples/board): sign-in, two boards with members and roles, a notice in a text file, files to share.
 - [`examples/cart`](examples/cart): no sign-in; each browser has its own cart. Orders go into a table. Needs no variable, but `COUPON=…` turns the coupon on.
 
@@ -241,10 +315,13 @@ Each room becomes a [Durable Object](https://developers.cloudflare.com/durable-o
 ```bash
 npm run lint && npm run typecheck && npm run test:coverage
 npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # the examples, in a real browser
+npm run test:package        # what npm would have, installed in an empty directory: the four files of "Start"
 ```
 
 With `WRANGLER=…`, the path of a `wrangler`, they run as Workers too.
 
 With `DATABASE_URL=postgres://…` the tests of PostgreSQL run too, each in a schema of its own that it drops. `S3_AT`, `GCS_AT` and `AZURE_AT` are where [versitygw](https://github.com/versity/versitygw), [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) and [Azurite](https://github.com/Azure/Azurite) listen; `.github/workflows/ci.yml` starts all of them.
+
+To release, set `version` in package.json, write CHANGELOG.md, and run the workflow `Release` on main: it runs all of CI, publishes, and makes the tag.
 
 [MIT](LICENSE)

@@ -13,7 +13,7 @@
 
 これで、状態の `items` は、表 `todo` そのものになります。どこかのページが `items` を変えると表が変わり、開いているすべてのページに出ます。
 
-> **実験版です。** npmにはまだありません。wcstack 5.5以降が要ります。1.0までは名前が変わることがあります。English: [README.md](README.md)
+> **実験版です。** 1.0までは名前が変わることがあります。English: [README.md](README.md)
 
 ## 4つのファイル
 
@@ -28,15 +28,89 @@
 
 共有の仕事をするのは [`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync) です。変更を審査し、保存し、それからほかの人に送ります。サーバーがすでにあるなら、そちらだけを使ってください。このパッケージは、サーバーを書かずに済ませたいときのものです。
 
-## 試す
+## 始める
+
+空のフォルダーで、Node.js 22.13以降を使います。
+
+```bash
+npm init -y && npm pkg set type=module
+npm install @wcstack/app-server
+```
+
+次に、4つのファイルを置きます。
+
+```html
+<!-- index.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tasks</title>
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+<wcs-state src="./state.js" enable-ssr></wcs-state>
+<form data-wcs="onsubmit#prevent: add">
+  <input aria-label="New task" data-wcs="value: draft"> <button>Add</button>
+</form>
+<ul>
+  <template data-wcs="for: items">
+    <li><label><input type="checkbox" data-wcs="checked: .done"> {{ .title }}</label></li>
+  </template>
+</ul>
+<p role="alert" data-wcs="textContent: sync.error"></p>
+</body>
+</html>
+```
+
+```js
+// state.js
+export default {
+  $remote: { paths: ["items"], status: "sync" },
+  $listKeys: { items: "id" },
+  items: [],
+  draft: "",
+  sync: { state: "connecting", error: "" },
+  add() {
+    this.items = this.items.concat({ id: crypto.randomUUID(), title: this.draft, done: false });
+    this.draft = "";
+  },
+};
+```
+
+```html
+<!-- server.html -->
+<wcs-state src="./state.js"></wcs-state>
+<wcs-server-access src="./access.js"></wcs-server-access>
+<wcs-server-sqlite path="./data/tasks.db" table="task" columns="id text not null, title text not null, done boolean"
+  data-wcs="rows: items"></wcs-server-sqlite>
+```
+
+```js
+// access.js
+export default {
+  authenticate: () => ({ user: { id: "guest" } }),   // だれでも、サインインなし
+  room: false,                                       // 全員で一つの一覧
+  shape: (t) => ({ items: t.list({ id: t.text(64), title: t.text(200), done: t.flag() }, 1000) }),
+  write: { "items.*": true },
+};
+```
+
+```bash
+npx wcs-app-server dev       # http://localhost:3000/
+```
+
+二つのウィンドウで開くと、片方で足したものがもう片方にも出ます。作業は `data/tasks.db` に入っています。
+
+## 例
 
 ```bash
 git clone https://github.com/wcstack/app-server.git && cd app-server
 npm ci && npm run build
-TODO_HOOK_TOKEN=secret node dist/cli.js dev examples/todo    # http://localhost:3000/
+node dist/cli.js dev examples/cart    # http://localhost:3000/
 ```
 
-- [`examples/todo`](examples/todo): 全員で一つの一覧。夜に片付ける時計と、作業を足すwebhook。
+- [`examples/todo`](examples/todo): 全員で一つの一覧。夜に片付ける時計と、作業を足すwebhook。環境変数 `TODO_HOOK_TOKEN`(送り手が知っている合言葉)が要る。
 - [`examples/board`](examples/board): サインイン、メンバーと役割のある二つの掲示板、文章ファイルに置くお知らせ、ファイルの共有。
 - [`examples/cart`](examples/cart): サインインなし。ブラウザーごとに自分のカートがあり、注文は表に入る。環境変数は要らないが、`COUPON=…` でクーポンが使えるようになる。
 
@@ -241,10 +315,13 @@ npx wrangler deploy                  # 先に、サイトの住所を wrangler.j
 ```bash
 npm run lint && npm run typecheck && npm run test:coverage
 npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # 例を、実際のブラウザーで
+npm run test:package        # npmに出る形にして空のフォルダーに入れ、「始める」の4つのファイルを動かす
 ```
 
 `WRANGLER=…`(`wrangler` のパス)があると、Workersとしても動かします。
 
 `DATABASE_URL=postgres://…` があると、PostgreSQLのテストも動きます。どのテストも自分のスキーマを作り、終わったら消します。`S3_AT`、`GCS_AT`、`AZURE_AT` は、[versitygw](https://github.com/versity/versitygw)、[fake-gcs-server](https://github.com/fsouza/fake-gcs-server)、[Azurite](https://github.com/Azure/Azurite) が待っている場所です。始め方は `.github/workflows/ci.yml` にあります。
+
+出すときは、package.jsonの `version` とCHANGELOG.mdを書き、mainでワークフロー `Release` を実行します。CIのすべてを通してから公開し、タグを付けます。
 
 [MIT](LICENSE)
