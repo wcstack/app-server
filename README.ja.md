@@ -128,7 +128,7 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 | 環境変数 | 意味 |
 |---|---|
 | `PORT`、`HOST` | 待ち受ける場所。3000、127.0.0.1 |
-| `ORIGINS` | ブラウザーに出る、このサイトの住所(`https://shop.example`)。`HOST` をこのマシンの外に開くなら必須。別の名前へのリクエストは421、別のサイトからの接続やフォームは403になる |
+| `ORIGINS` | ブラウザーに出る、このサイトの住所(`https://shop.example`)。`HOST` をこのマシンの外に開くなら必須。別の名前へのリクエストは421、別のサイトからの接続やフォームは403になる。このマシン以外の `http://` の住所でも動くが、途中のだれでも読み書きできるので、始まるときに警告する |
 | `PG_CONNECTIONS` | サーバー1台が一つのPostgreSQLに持つ接続の上限(8)。ほかに、知らせを聞く接続が一つ |
 | `RECHECK` | つながっている人を確かめ直す間隔(5000ミリ秒)。サインアウトした人や、掲示板から外れた人の接続を切る |
 
@@ -149,7 +149,7 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 | `<wcs-server-directory>` | `files` | `path` `url` `accept` `max-files` `poll` |
 | `<wcs-server-env>` | `value` | `name` `type`(`text` / `number` / `flag`) `default` `public` |
 | `<wcs-server-schedule>` | `eventToken.fired` | `every`(ミリ秒)か `at`(`03:00`、サーバーの時刻) |
-| `<wcs-server-webhook>` | `eventToken.received` | `url` `token-env` `shape` |
+| `<wcs-server-webhook>` | `eventToken.received` | `url` `shape` と、`token-env` か、`signed`(`github` / `stripe`) `secret-env` |
 
 `path` はアプリのフォルダーの中の場所、`url` はサイトの住所です。書き込むのは `data/` の中だけです。
 
@@ -234,11 +234,33 @@ CREATE TRIGGER wcs_tell AFTER INSERT OR UPDATE OR DELETE ON orders FOR EACH STAT
 
 ### `<wcs-server-env>`
 
-値はサーバーのコードのためのものです。共有パスにつなぐと、`public` と書かないかぎり始まりません。鍵やパスワードのタグはありません。必要とするタグが、環境変数の名前を受け取ります(`token-env`)。
+値はサーバーのコードのためのものです。共有パスにつなぐと、`public` と書かないかぎり始まりません。鍵やパスワードのタグはありません。必要とするタグが、環境変数の名前を受け取ります(`token-env`、`secret-env`)。
 
 ### `<wcs-server-schedule>` と `<wcs-server-webhook>`
 
-どちらもイベントを起こし、`state.js` の `$on` が受けます。部屋のあるアプリでは、時計はだれもいない部屋にも順に来ます。webhookには `Bearer` の鍵と、本文の形(access.jsの `receive`)が要ります。送り手に204が返るのは、受けた側が書いたものが保存されてからです。webhookは、部屋のあるアプリではまだ使えません。
+どちらもイベントを起こし、`state.js` の `$on` が受けます。部屋のあるアプリでは、時計はだれもいない部屋にも順に来ます。webhookには、本文の形(access.jsの `receive`)と、送り手を確かめる方法が要ります。送り手に204が返るのは、受けた側が書いたものが保存されてからです。本文は1MiBまでです。webhookは、部屋のあるアプリではまだ使えません。
+
+**時計が動くのは、サーバーが動いている間だけです。** Node.js、Deno、Bunでは、いつ動くはずだったかをどこにも残しません。止まっている間に過ぎた `at` は、あとから実行されません。`every` は始まるたびに数え直すので、その間隔より短く再起動を繰り返すと、一度も動きません。抜けては困る仕事は、まだ済んでいないものを受け取る側で調べるようにするか、外からwebhookで呼んでください(Cloudflareでは、時刻が部屋と一緒に残ります)。
+
+**webhookの送り手を確かめる方法**は、二つのどちらかです。
+
+- `token-env="TODO_HOOK_TOKEN"`: 送り手が `Authorization: Bearer …` を付けます。本文にあってよいのは、形に書いた項目だけです。
+- `signed="github"` か `signed="stripe"` と、`secret-env`: サービスが、互いに知っている秘密の値で本文に署名します。
+
+```html
+<wcs-server-webhook url="/hooks/github" signed="github" secret-env="GITHUB_HOOK_SECRET" shape="issue"
+  data-wcs="eventToken.received: issueCame"></wcs-server-webhook>
+```
+
+```js
+// access.js: GitHubが送るもののうち、受ける側に届くのはこれだけ
+receive: { issue: (t) => ({ action: t.text(40), issue: { id: t.integer(), title: t.text(300) } }) },
+```
+
+- こうしたサービスは、要るものよりずっと多くを送り、項目を足すこともあります。形に書いていない項目は除きます。書いてあるのに無い項目や、合わない項目があれば400で断り、どの項目かを答えに書きます。サービス側の配信の一覧で読めます。
+- イベントの種類ごとに住所を分け、サービス側でもその種類だけを選んでください。種類が違えば、形も違うからです。GitHubでは `application/json` を選びます。GitHubの `ping` には応えるだけで、受ける側には渡しません。
+- 同じものが二度届くことがあります。サービスの付けたid(`evt_…`、`issue.id`)を行のキーにして、もうあるかどうかを確かめてください。Stripeの署名は5分間だけ有効です。GitHubの署名には時刻がありません。
+- ほかの署名の方式は、まだ使えません。`routes` では代わりになりません。このサイトのページから来たのではないPOSTは、403になるからです。
 
 ## access.js
 
@@ -302,6 +324,10 @@ npx wrangler deploy                  # 先に、サイトの住所を wrangler.j
 
 ## しないこと
 
+- **ページは一枚だけです。** サーバーが描くのは、`/` の `index.html` だけです。`/items/3` は404になり、`/wcs-client.js` にルーターは入っていません。`?` より後ろは、ページにも、`room` にも、サーバーが描くときにも届きます(`/?board=home`)。ほかのページは、`public/` のファイルか、自分で書く `routes` にします。
+- **圧縮しません。** `/wcs-client.js` は232KBのまま届きます。gzipなら83KBです。`<wcs-state>` のアドオンがすべて入っていて、開発用のもの(diagnosticsとdevtools)も含みます。圧縮するプロキシかCDNを前に置いてください(二度目からは確かめるだけで、同じなら304を返します)。
+- **書き込みの頻度を制限しません。** [`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync#what-it-does-not-do) はそれをまわりのサーバーに任せていますが、このサーバーにも制限はありません。部屋の変更は一つずつ順に行うので、休みなく書き続ける接続が一つあると、同じ部屋のほかの人は待たされます。`authenticate: () => ({ user: { id: "guest" } })` なら、だれにでもできます。プロキシで制限できるのは新しい接続の数で、つながったあとの書き込みではありません。
+- **`mode: "single"` のメモリーを制限しません。** 何かを変えた訪問者は、それぞれ自分の状態をメモリーに持ちます。`examples/cart` では一人あたり約100KBで、いなくなってから30分残ります。同時に1万人分までなので、最大で約1GBを見込んでください。どちらの数も、まだ設定では変えられません。
 - 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。
 - PostgreSQLとバケットは、一台のマシンの上で試しただけです。バケットは、三つのストレージと同じに話すプログラムで確かめました。クラウドではまだ試していません。
 - ファイルは、読むときもサーバーを通ります。大きな動画には向きません。
@@ -321,6 +347,8 @@ npm run test:package        # npmに出る形にして空のフォルダーに�
 `WRANGLER=…`(`wrangler` のパス)があると、Workersとしても動かします。
 
 `DATABASE_URL=postgres://…` があると、PostgreSQLのテストも動きます。どのテストも自分のスキーマを作り、終わったら消します。`S3_AT`、`GCS_AT`、`AZURE_AT` は、[versitygw](https://github.com/versity/versitygw)、[fake-gcs-server](https://github.com/fsouza/fake-gcs-server)、[Azurite](https://github.com/Azure/Azurite) が待っている場所です。始め方は `.github/workflows/ci.yml` にあります。
+
+三つの `@wcstack/` の依存は、同じ一つの版に固定しています。`dist/client.js` にその版が入っているからです。wcstackの新しい版は、三つを一度に変えて、このパッケージの新しい版として出します。
 
 出すときは、package.jsonの `version` とCHANGELOG.mdを書き、mainでワークフロー `Release` を実行します。CIのすべてを通してから公開し、タグを付けます。
 

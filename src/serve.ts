@@ -20,11 +20,14 @@ if (runtime === "bun" && command !== "dev" && process.env.CAGE !== "outside")
   open.push("Bun has no permissions of its own: run it in a container that is read-only but for data/, not as root, and say CAGE=outside");
 if (open.length) throw new Error(`start it with wcs-app-server: ${open.join("; ")}`);
 
-const { optionsOf, printSql, PORT } = await import("./open.js"),
+const { optionsOf, plainOf, printSql, PORT } = await import("./open.js"),
   { createApp } = await import("./app.js");
 if (command === "sql") await printSql(dir!);
 else {
-  const app = await createApp(optionsOf(dir!, command === "dev"));
+  const options = optionsOf(dir!, command === "dev"),
+    plain = plainOf(options.origins);
+  if (plain) console.warn(plain);
+  const app = await createApp(options);
   const { run } = runtime === "bun" ? await import("./hosts/bun.js") : runtime === "deno" ? await import("./hosts/deno.js") : await import("./hosts/node.js");
   await run(app);
   console.info(`http://localhost:${PORT}/`);

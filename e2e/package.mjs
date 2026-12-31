@@ -26,8 +26,8 @@ for (const [, code, name] of readFileSync(join(root, "README.md"), "utf8").repla
 assert.deepEqual(names, ["index.html", "state.js", "server.html", "access.js"]);
 
 /** The command as `npx` finds it; ended without a word, as Windows does. */
-async function served(command, use) {
-  const child = spawn(process.execPath, [join(dir, "node_modules/@wcstack/app-server/dist/cli.js"), command], { cwd: dir, env: { ...process.env, PORT }, stdio: ["ignore", "pipe", "pipe"] });
+async function served(command, use, env = {}) {
+  const child = spawn(process.execPath, [join(dir, "node_modules/@wcstack/app-server/dist/cli.js"), command], { cwd: dir, env: { ...process.env, PORT, ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let said = "";
   for (const s of [child.stdout, child.stderr]) s.on("data", (t) => (said += t));
   try {
@@ -45,7 +45,8 @@ async function served(command, use) {
   }
 }
 assert.match(run(dir, "npx wcs-app-server sql"), /CREATE TABLE task /);
-const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+// (`plain.test`: this machine under a name that is not localhost, as one of a LAN is to a browser)
+const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP plain.test 127.0.0.1", "--no-proxy-server"], ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}) });
 try {
   await served("dev", async () => {
     const [a, b] = [await browser.newPage(), await browser.newPage()];
@@ -61,6 +62,24 @@ try {
   await served("start", async () => {
     assert.match(await (await fetch(site)).text(), /Milk/);
   });
+  // over plain HTTP the browser gives a page less (no `crypto.randomUUID`)
+  const plain = `http://plain.test:${PORT}`;
+  await served(
+    "start",
+    async () => {
+      const page = await browser.newPage();
+      await page.goto(plain);
+      assert.equal(await page.evaluate(() => isSecureContext), false);
+      await page.getByLabel("New task").fill("Bread");
+      await page.getByRole("button").click();
+      const kept = async () => (await (await browser.newPage()).goto(plain)).text();
+      for (let i = 0; !(await kept()).includes("Bread"); i++) {
+        assert(i < 25, "what was added over plain HTTP was not kept");
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    },
+    { ORIGINS: plain },
+  );
 } finally {
   await browser.close();
 }

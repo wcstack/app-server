@@ -36,3 +36,14 @@ export function fieldsOf(shape: Shape, path: string): Map<string, Field> {
   for (const s of path.slice(whole.length + 1).split(".").filter(Boolean)) at = (isSaid(at) ? at.of : at)?.[s];
   return new Map(Object.entries(at?.of ?? {}).map(([name, v]) => [name, isSaid(v) ? v : fields(v as object as Record<string, unknown>)]));
 }
+/** Leaves out of a body what the shape does not name, and looks at nothing else. The rest is still to go through the shape. */
+export function named(shape: (types: any) => unknown): (body: unknown) => unknown {
+  const pick = (v: any, said: any): unknown => {
+    const of = isSaid(said) ? said.of : said;
+    if (!of || typeof v !== "object" || v === null) return v;
+    if (Array.isArray(v)) return v.map((x) => pick(x, said));
+    return Object.fromEntries(Object.keys(of).flatMap((k) => (Object.hasOwn(v, k) ? [[k, pick(v[k], of[k])]] : [])));
+  };
+  const said = shape(t);
+  return (body) => pick(body, said);
+}

@@ -128,7 +128,7 @@ wcs-app-server worker [dir]  makes the program for Cloudflare Workers
 | Variable | Meaning |
 |---|---|
 | `PORT`, `HOST` | where it listens: 3000, 127.0.0.1 |
-| `ORIGINS` | the site's own addresses, as a browser shows them: `https://shop.example`. Needed as soon as `HOST` is not this machine only. A request to another name gets 421, a connection or a form from another site 403 |
+| `ORIGINS` | the site's own addresses, as a browser shows them: `https://shop.example`. Needed as soon as `HOST` is not this machine only. A request to another name gets 421, a connection or a form from another site 403. With an `http://` address that is not this machine the app works, and the server warns: anybody in between can read and change what is sent |
 | `PG_CONNECTIONS` | how many connections each server has to a PostgreSQL at most (8), and one more that listens |
 | `RECHECK` | every how many ms each connection is looked at again (5000): somebody who signed out or left a board is let go |
 
@@ -149,7 +149,7 @@ Each one has `data-wcs`, without filters. A tag, an attribute or a path it does 
 | `<wcs-server-directory>` | `files` | `path` `url` `accept` `max-files` `poll` |
 | `<wcs-server-env>` | `value` | `name` `type` (`text` / `number` / `flag`) `default` `public` |
 | `<wcs-server-schedule>` | `eventToken.fired` | `every` (ms), or `at` (`03:00`, the server's time) |
-| `<wcs-server-webhook>` | `eventToken.received` | `url` `token-env` `shape` |
+| `<wcs-server-webhook>` | `eventToken.received` | `url` `shape`, and `token-env`, or `signed` (`github` / `stripe`) `secret-env` |
 
 `path` is a place in the app's directory, `url` an address of the site. Only what is in `data/` is written to.
 
@@ -234,11 +234,33 @@ For an app on several servers the list goes into PostgreSQL, and the content int
 
 ### `<wcs-server-env>`
 
-The value is for the server's code. Bound to a shared path the server does not start, unless the tag says `public`. A key or a password has no tag: the tag that needs it takes the variable's name (`token-env`).
+The value is for the server's code. Bound to a shared path the server does not start, unless the tag says `public`. A key or a password has no tag: the tag that needs it takes the variable's name (`token-env`, `secret-env`).
 
 ### `<wcs-server-schedule>` and `<wcs-server-webhook>`
 
-Both raise an event that `$on` of `state.js` handles. With rooms, a clock gives each its turn, also those nobody is in. A webhook has a `Bearer` token and a shape (`receive` in access.js); the sender gets 204 only once what the handler wrote is saved. Webhooks do not work with rooms yet.
+Both raise an event that `$on` of `state.js` handles. With rooms, a clock gives each its turn, also those nobody is in. A webhook has a shape (`receive` in access.js) and a way to know the sender; the sender gets 204 only once what the handler wrote is saved. A body has 1 MiB at most. Webhooks do not work with rooms yet.
+
+**A clock runs while the server does.** On Node.js, Deno and Bun nothing notes when it was due: an `at` that passes while the server is down is not made up for, and `every` begins anew at each start, so a server that is restarted more often than that never comes to it. What must not be left out checks in its handler what is still to be done, or is called from outside through a webhook. (On Cloudflare the time is kept with the room.)
+
+**Who sends a webhook** is known in one of two ways:
+
+- `token-env="TODO_HOOK_TOKEN"`: the sender says `Authorization: Bearer …`. The body has the fields of the shape and no others.
+- `signed="github"` or `signed="stripe"`, with `secret-env`: the service signs each body with the secret you both have.
+
+```html
+<wcs-server-webhook url="/hooks/github" signed="github" secret-env="GITHUB_HOOK_SECRET" shape="issue"
+  data-wcs="eventToken.received: issueCame"></wcs-server-webhook>
+```
+
+```js
+// access.js: of all that GitHub sends, this is what the handler gets
+receive: { issue: (t) => ({ action: t.text(40), issue: { id: t.integer(), title: t.text(300) } }) },
+```
+
+- Such a service sends far more than you need, and adds to it when it likes: what the shape does not name is left out. What it names and is missing or does not fit is refused with 400, and the answer says which field, for you to read in the service's list of deliveries.
+- One address for each kind of event, and only that kind chosen at the service: another has another shape. At GitHub choose `application/json`; its `ping` is answered and not passed on.
+- A service may send the same thing twice. Take its id (`evt_…`, `issue.id`) as the row's key, and look whether it is there already. A signature of Stripe is good for five minutes; GitHub's has no time in it.
+- Other ways to sign are not known here yet. A path in `routes` cannot take their place: a POST that no page of this site sent gets 403 there.
 
 ## access.js
 
@@ -302,6 +324,10 @@ Each room becomes a [Durable Object](https://developers.cloudflare.com/durable-o
 
 ## What it does not do
 
+- **One page.** The server draws `index.html` at `/` and nowhere else: `/items/3` is 404, and `/wcs-client.js` has no router. What is after the `?` reaches the page, `room` and the drawing (`/?board=home`). Other pages are files in `public/`, or `routes` of your own.
+- **Compress.** `/wcs-client.js` is 232 KB as it is sent, and 83 KB with gzip. All of `<wcs-state>`'s add-ons are in it, those for development (diagnostics, devtools) too. Put a proxy or a CDN that compresses in front. (It is asked for again each time and answered with 304 while it is the same.)
+- **Limit how often a page writes.** [`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync#what-it-does-not-do) leaves that to the server around it, and this server has no such limit either. The changes of a room are done one after another, so one connection that writes without a pause makes the others in that room wait. With `authenticate: () => ({ user: { id: "guest" } })` that can be anybody. A proxy can limit new connections, not what is said on one.
+- **Limit the memory of `mode: "single"`.** Each visitor who has changed something has a state of their own in memory, about 100 KB in `examples/cart`, for 30 minutes after they have left. There may be 10,000 at once, so count on up to 1 GB. No setting changes either number yet.
 - One server for each `data/`. Two may overlap while one replaces the other.
 - PostgreSQL and buckets have been tried on one machine, the buckets with programs that speak like the three storages. No cloud has been tried yet.
 - A file is read through the server, too: this is not for large videos.
@@ -321,6 +347,8 @@ npm run test:package        # what npm would have, installed in an empty directo
 With `WRANGLER=…`, the path of a `wrangler`, they run as Workers too.
 
 With `DATABASE_URL=postgres://…` the tests of PostgreSQL run too, each in a schema of its own that it drops. `S3_AT`, `GCS_AT` and `AZURE_AT` are where [versitygw](https://github.com/versity/versitygw), [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) and [Azurite](https://github.com/Azure/Azurite) listen; `.github/workflows/ci.yml` starts all of them.
+
+The three `@wcstack/` dependencies are pinned to one version, for `dist/client.js` has them in it: a new wcstack comes with a new version of this package, all three at once.
 
 To release, set `version` in package.json, write CHANGELOG.md, and run the workflow `Release` on main: it runs all of CI, publishes, and makes the tag.
 

@@ -322,7 +322,7 @@ describe("<wcs-server-webhook>", () => {
     expect(await hook(post('{"title":"x"}', { authorization: "Bearer T0KEN", origin: ORIGIN }))).toBe(204);
     expect(await hook({ method: "GET", headers: { authorization: "Bearer T0KEN" } })).toBe(405);
     for (const bad of ["{", "[]", '{"title":1}', '{"title":"x","id":"1"}']) expect(await hook(post(bad)), bad).toBe(400);
-    expect(await hook(post(`{"title":"${"x".repeat(70_000)}"}`))).toBe(413);
+    expect(await hook(post(`{"title":"${"x".repeat(1 << 20)}"}`))).toBe(413);
     expect(await hook(post('{"title":""}'))).toBe(422);
   });
   it("鍵や形が無ければ、始まらない", async () => {
@@ -333,6 +333,9 @@ describe("<wcs-server-webhook>", () => {
     });
     vi.stubEnv("HOOK", "t");
     expect(await why(hook('url="/h" token-env="NONE" shape="x"'))).toMatch(/the environment has no "NONE"/);
+    for (const how of ["", 'token-env="HOOK" secret-env="HOOK"', 'secret-env="HOOK"', 'signed="github"', 'token-env="HOOK" signed="github"']) expect(await why(hook(`url="/h" ${how} shape="x"`)), how).toMatch(/token-env="…" for a sender that says a token/);
+    expect(await why(hook('url="/h" signed="toString" secret-env="HOOK" shape="x"'))).toMatch(/signed="toString" is not known here: github, stripe/);
+    expect(await why(hook('url="/h" signed="github" secret-env="NONE" shape="x"'))).toMatch(/the environment has no "NONE"/);
     expect(await why(hook('url="/h" token-env="HOOK" shape="y"'))).toMatch(/no receive.y/);
     expect(await why(hook('url="/h" token-env="HOOK" shape="toString"'))).toMatch(/no receive.toString/);
     expect(await why(hook('url="h" token-env="HOOK" shape="x"'))).toMatch(/an address of its own/);

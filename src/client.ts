@@ -1,4 +1,5 @@
 /** `/wcs-client.js`: the page's half: `<wcs-state>` with all its add-ons, and the connection to this server. */
+import "./plain-http.js";
 import { bootstrapState, installFeatures } from "@wcstack/state/core";
 import afterRender from "@wcstack/state/features/after-render";
 import delegation from "@wcstack/state/features/delegation";
