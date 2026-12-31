@@ -12,7 +12,7 @@ it("ページとサーバーの wcstack は、いつも同じ版（client.js に
   for (const n of ["state", "sync", "server-lite"]) expect(read(`../node_modules/@wcstack/${n}/package.json`).version).toBe(all[0]);
 });
 it("平文の HTTP の住所は、始まるときに知らせる。この機械だけのものと https は知らせない", () => {
-  expect(plainOf(["http://localhost:3000", "http://127.0.0.1:3000", "http://127.1.2.3", "http://[::1]:3000", "http://a.localhost", "https://shop.example"])).toBe(null);
+  expect(plainOf(["http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.10.3", "http://[::1]:3000", "http://my.app.localhost", "https://shop.example"])).toBe(null);
   expect(plainOf(["https://shop.example", "http://192.168.1.5:3000", "http://localhost.evil.example"])).toMatch(/^ORIGINS: http:\/\/192\.168\.1\.5:3000, http:\/\/localhost\.evil\.example: over plain HTTP/);
 });
 it("crypto.randomUUID の無いページ（平文の HTTP）には、同じものを足す", async () => {

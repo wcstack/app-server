@@ -344,6 +344,8 @@ npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # the examples, in a
 npm run test:package        # what npm would have, installed in an empty directory: the four files of "Start"
 ```
 
+How it is tested, and what the weekly run does, is in [docs/testing.md](https://github.com/wcstack/app-server/blob/main/docs/testing.md).
+
 With `WRANGLER=…`, the path of a `wrangler`, they run as Workers too.
 
 With `DATABASE_URL=postgres://…` the tests of PostgreSQL run too, each in a schema of its own that it drops. `S3_AT`, `GCS_AT` and `AZURE_AT` are where [versitygw](https://github.com/versity/versitygw), [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) and [Azurite](https://github.com/Azure/Azurite) listen; `.github/workflows/ci.yml` starts all of them.

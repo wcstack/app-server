@@ -344,6 +344,8 @@ npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # 例を、実際の
 npm run test:package        # npmに出る形にして空のフォルダーに入れ、「始める」の4つのファイルを動かす
 ```
 
+試験のしかたと、週1回の実行ですることは、[docs/testing.ja.md](https://github.com/wcstack/app-server/blob/main/docs/testing.ja.md) にあります。
+
 `WRANGLER=…`(`wrangler` のパス)があると、Workersとしても動かします。
 
 `DATABASE_URL=postgres://…` があると、PostgreSQLのテストも動きます。どのテストも自分のスキーマを作り、終わったら消します。`S3_AT`、`GCS_AT`、`AZURE_AT` は、[versitygw](https://github.com/versity/versitygw)、[fake-gcs-server](https://github.com/fsouza/fake-gcs-server)、[Azurite](https://github.com/Azure/Azurite) が待っている場所です。始め方は `.github/workflows/ci.yml` にあります。

@@ -18,7 +18,7 @@ const WAYS: Readonly<Record<string, (headers: Headers) => Said | null>> = {
   },
   // https://docs.stripe.com/webhooks#verify-manually (while a secret is replaced there is one v1 for each)
   stripe(headers) {
-    const pairs = (headers.get("stripe-signature") ?? "").split(",").map((p) => p.trim().split("=")),
+    const pairs = (headers.get("stripe-signature") ?? "").split(",").map((p) => p.split("=")),
       of = (name: string): string[] => pairs.flatMap(([k, v = ""]) => (k === name ? [v] : [])),
       [at = "", more] = of("t"),
       all = of("v1").filter((v) => HEX.test(v));

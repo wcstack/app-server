@@ -65,8 +65,9 @@ describe("GitHub", () => {
     expect((await post(a, big, by(big))).status).toBe(413);
     hold.most = 10;
     expect((await post(a, body, by(body))).status).toBe(503);
-    hold.most = most;
-    expect((await post(a, body, by(body))).status).toBe(204);
+    // （読み終えた分は、数から引かれる）
+    hold.most = body.length * 2;
+    for (let i = 0; i < 5; i++) expect((await post(a, body, by(i % 2 ? body : "x"))).status).toBe(i % 2 ? 204 : 401);
   });
 });
 
@@ -83,7 +84,9 @@ describe("Stripe", () => {
     // （鍵を替えている間は v1 が 2 つある。ほかの項目は読まない）
     const at = now();
     expect(await status(by(at, "old", `,v1=${hmac(`${at}.${body}`)},v0=${good},secret=whsec_*,payload=a`))).toBe(204);
-    expect(await status(by(now() - 200))).toBe(204);
+    // （GitHub の ping の見出しは、ここでは何でもない）
+    expect(await status({ ...by(now() - 200), "x-github-event": "ping" })).toBe(204);
+    expect(await rows(a)).toHaveLength(3);
     for (const bad of [{}, by(now() - 400), by(now() + 400), by(now(), "x"), by("1e9"), by(""), { "stripe-signature": `t=${now()},v0=${hmac(`${now()}.${body}`)}` }, { "stripe-signature": `t=1,${by()["stripe-signature"]}` }]) expect(await status(bad as any), JSON.stringify(bad)).toBe(401);
   });
 });
@@ -92,6 +95,7 @@ it("named: 形が名を挙げたものだけを残し、値は見ない", () => 
   const pick = named((t) => ({ a: t.maybe({ b: t.text() }), l: t.list(t.list({ x: t.id() })), f: t.fields({ y: t.flag() }), n: t.integer() }));
   expect(pick(JSON.parse('{"a":{"b":1,"c":2},"l":[[{"x":1,"z":2}],3],"f":[],"n":{"kept":1},"__proto__":{"b":1}}'))).toEqual({ a: { b: 1 }, l: [[{ x: 1 }], 3], f: [], n: { kept: 1 } });
   expect(pick(JSON.parse('{"a":null}'))).toEqual({ a: null });
+  expect(Object.keys(pick({}) as object)).toEqual([]);
   expect([null, "x", 1].map(pick)).toEqual([null, "x", 1]);
   expect(named((t) => t.text(5))("ab")).toBe("ab");
 });
