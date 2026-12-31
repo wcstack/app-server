@@ -1,24 +1,25 @@
 /** `wcs-app-server worker [dir]`: the app as a program for Cloudflare Workers, which `wrangler` runs (`dev`) and deploys. */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { components } from "./components/cloudflare.js";
 import { listOf } from "./files.js";
 import { readMarkup } from "./markup.js";
-import { onePiece } from "./open.js";
+import { sentOf } from "./open.js";
 import { place } from "./place.js";
 
 const FIRST = "// Made by `wcs-app-server worker`: do not edit.\n";
 /** What is made anew each time, and what is made once and is then the app's own. Gives what there is to say. */
-export function workerOf(at: string, client = fileURLToPath(new URL("./client.js", import.meta.url))): string[] {
+export function workerOf(at: string, client?: string): string[] {
   const dir = realpathSync(resolve(at)),
     out = join(dir, "worker"),
     text = (name: string): string => readFileSync(join(dir, name), "utf8"),
     server = text("server.html"),
     { state, access, parts } = readMarkup(server, components),
     q = JSON.stringify;
-  onePiece(state, text(state));
-  if (existsSync(join(out, "public")) && !(existsSync(join(out, "index.js")) && readFileSync(join(out, "index.js"), "utf8").startsWith(FIRST))) throw new Error(`${out} is there, and was not made by this: give it another name`);
+  // (Cloudflare gives them to who asks, before the program is asked)
+  const files = listOf(join(dir, "public"), sentOf(dir, state, client)),
+    index = join(out, "index.js");
+  if (existsSync(index) ? !readFileSync(index, "utf8").startsWith(FIRST) : existsSync(join(out, "public"))) throw new Error(`${out} is there, and was not made by this: give it another name`);
 
   const texts: Record<string, string> = {};
   for (const { tag, attrs } of parts) {
@@ -30,14 +31,6 @@ export function workerOf(at: string, client = fileURLToPath(new URL("./client.js
     const file = place(path, { dir, data: join(dir, "data") }, null, true, no);
     texts[path] = existsSync(file) ? readFileSync(file, "utf8") : no("there is no such file");
   }
-  // (Cloudflare gives them to who asks, before the program is asked)
-  const files = listOf(
-    join(dir, "public"),
-    new Map([
-      ["/wcs-client.js", client],
-      [decodeURIComponent(new URL(state, "http://localhost/").pathname), join(dir, state)],
-    ]),
-  );
   rmSync(join(out, "public"), { recursive: true, force: true });
   for (const [url, file] of files) {
     const to = join(out, "public", url);
@@ -47,7 +40,7 @@ export function workerOf(at: string, client = fileURLToPath(new URL("./client.js
   if (!files.has("/_headers")) writeFileSync(join(out, "public", "_headers"), "/*\n  X-Content-Type-Options: nosniff\n");
   const from = (path: string): string => q(relative(out, resolve(dir, path)).replaceAll("\\", "/"));
   writeFileSync(
-    join(out, "index.js"),
+    index,
     `${FIRST}import "@wcstack/app-server/hardened";
 import { onCloudflare } from "@wcstack/app-server/cloudflare";
 import state from ${from(state)};

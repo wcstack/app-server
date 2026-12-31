@@ -45,7 +45,7 @@ export function ofRoom(storage: any): RoomDatabases {
     join(key, _file, member, _poll, make) {
       let c = all.get(key);
       if (!c) {
-        const live = new Set([member]);
+        const live = new Set<any>();
         all.set(key, (c = { ...make(db), db, live, leave: (m) => void live.delete(m) }));
       }
       c.live.add(member);
@@ -55,7 +55,7 @@ export function ofRoom(storage: any): RoomDatabases {
       for (const c of all.values()) await c.tick?.(c.live);
     },
     next() {
-      const due = [...all.values()].flatMap((c) => c.next?.() ?? []);
+      const due = [...all.values()].flatMap((c) => c.next?.(c.live) ?? []);
       return due.length ? Math.min(...due) : null;
     },
     bare: () =>

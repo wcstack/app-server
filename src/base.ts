@@ -62,6 +62,8 @@ export interface Core extends EventTarget {
   handle?(req: Request, who: { user: User; id: string | null }): Promise<Response>;
 }
 /** The most a page says at once. */
+/** In the place of a room's name, where there is only one state. (No room has it: a name has no dot.) */
+export const ONE = "no.rooms";
 export const FRAME = 1 << 20;
 /** A tag's class. */
 export interface Kind {

@@ -47,6 +47,7 @@ TODO_HOOK_TOKEN=secret node dist/cli.js dev examples/todo    # http://localhost:
 wcs-app-server dev [dir]     for writing the app: a missing table or column is made
 wcs-app-server start [dir]   for its users: a table is never changed
 wcs-app-server sql [dir]     prints the SQL that the tables still need
+wcs-app-server worker [dir]  makes the program for Cloudflare Workers
 ```
 
 **The tables are yours.** With `start`, a table that is not as `server.html` says stops the server, and the message has the SQL that would make it so. Run it yourself, or put it into your migrations. (With PostgreSQL `start` needs no right to make anything.) Neither command ever changes a column's type, a key, or a row. A missing index, or a constraint the table was made without, is only a warning. (`<wcs-server-session path>` keeps its values in a file of its own and makes its one table by itself; with `url-env` its table is yours like the others.)
@@ -197,10 +198,38 @@ The rules above are not the only thing between a browser and the server; the way
 | Node.js 22.13+ | its permission model. **Recommended** |
 | Deno 2 | its permissions |
 | Bun 1.4 | nothing: Bun has none. `start` asks for `CAGE=outside`, with which you say that a container does it: read-only but for `data/`, and not as root |
+| Cloudflare Workers | the platform: there is no disk and no other process |
+
+## Cloudflare Workers
+
+```bash
+npx wcs-app-server worker .          # writes ./worker
+cd worker && npx wrangler dev        # http://localhost:8787/, all on this machine
+npx wrangler deploy                  # after the site's address is in wrangler.jsonc (ORIGINS)
+```
+
+Each room becomes a [Durable Object](https://developers.cloudflare.com/durable-objects/) with a SQLite database of its own; an app without rooms is one of them. The Worker in front looks who it is and which room they may enter, and hands the request on as it came. The room looks again itself, and believes nobody who they are.
+
+`worker/index.js` and `worker/public/` are made anew each time. `wrangler.jsonc` and `.dev.vars` are made once and are then yours: a secret goes in with `wrangler secret put`, and `RECHECK` is a variable there, too.
+
+**A room sleeps** when nobody has said anything for 30 seconds (`QUIET`, in ms) and no command is running. The pages stay connected and notice nothing. A room with a path in `unsaved` stays awake while somebody is there: that is billed, so keep what you can. One that has nothing to keep is deleted.
+
+| What | There |
+|---|---|
+| `<wcs-server-sqlite>`, `<wcs-server-session path>` | in the room's own database. Rooms are made while the app runs, so missing tables and columns are made by themselves; nothing that is there is changed. `shared` is refused |
+| `<wcs-server-file>` | a row of that database. With `readonly` it comes with the program |
+| `<wcs-server-uploads>` | `bucket-env` is the name of an R2 binding, without `url-env` and `table`. A file is 12 MB at most |
+| `<wcs-server-schedule>` | `at` is UTC. A room that sleeps is woken. A new or changed clock begins in a room when somebody comes there next |
+| `<wcs-server-env>`, `<wcs-server-webhook>` | as elsewhere |
+| `<wcs-server-postgres>`, `<wcs-server-directory>` | refused |
+
+- **Who is signed in cannot be kept in a variable of `access.js`**: the Worker and the rooms do not share memory. Use a signed cookie, or ask a service. (`examples/board` keeps it in memory, and needs that change.) `mode: "single"` works as it is.
+- `routes` run in the Worker. `app.recheck()` does not reach the rooms from there: somebody who signs out is let go within `RECHECK`.
+- It has been tried with `wrangler dev`, Cloudflare's own runtime on one machine. It has not been deployed yet.
 
 ## What it does not do
 
-- One server for each `data/`. Two may overlap while one replaces the other. Cloudflare Workers worked in the study this comes from, and are to follow.
+- One server for each `data/`. Two may overlap while one replaces the other.
 - PostgreSQL and buckets have been tried on one machine, the buckets with programs that speak like the three storages. No cloud has been tried yet.
 - A file is read through the server, too: this is not for large videos.
 - A change that touches two tables or files is saved in one after the other. If the second refuses, the first is taken back; if the process is killed between the two, only the first has it.
@@ -214,6 +243,8 @@ The rules above are not the only thing between a browser and the server; the way
 npm run lint && npm run typecheck && npm run test:coverage
 npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # the examples, in a real browser
 ```
+
+With `WRANGLER=…`, the path of a `wrangler`, they run as Workers too.
 
 With `DATABASE_URL=postgres://…` the tests of PostgreSQL run too, each in a schema of its own that it drops. `S3_AT`, `GCS_AT` and `AZURE_AT` are where [versitygw](https://github.com/versity/versitygw), [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) and [Azurite](https://github.com/Azure/Azurite) listen; `.github/workflows/ci.yml` starts all of them.
 

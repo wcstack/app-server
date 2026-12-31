@@ -31,7 +31,7 @@ export interface Made<Q> {
   /** From time to time. */
   tick?(live: Set<Member>): void | Promise<void>;
   /** When `tick` has something to do (ms since 1970), for who does not look all the time. null: nothing. */
-  next?(): number | null;
+  next?(live: ReadonlySet<Member>): number | null;
 }
 export interface Databases {
   /** What the names of the tags' own tables begin with, where the app's tables are beside them. */

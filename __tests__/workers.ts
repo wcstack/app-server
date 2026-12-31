@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import type { onCloudflare as On } from "../src/hosts/cloudflare.js";
 import { workerOf } from "../src/worker.js";
-import { End, Page, request } from "./support.js";
+import { End, nap, Page, request } from "./support.js";
 
 export const env: Record<string, any> = {};
 export class DurableObject {
@@ -110,10 +110,13 @@ export class Cell {
   }
   /** 目覚ましの時刻まで進め、鳴らす。`until` までに鳴るものを、順に。 */
   async ring(until = this.alarm ?? 0): Promise<void> {
-    for (let n = 0; this.alarm !== null && this.alarm <= until && n < 50; n++) {
+    await nap();
+    for (let n = 0; this.alarm !== null && this.alarm <= until; n++) {
+      if (n > 20) throw new Error("it is woken again and again");
       vi.setSystemTime(Math.max(Date.now(), this.alarm));
       this.alarm = null;
       await this.room.alarm();
+      await nap();
     }
     vi.setSystemTime(Math.max(Date.now(), until));
   }

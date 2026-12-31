@@ -390,7 +390,11 @@ async function asleep(server) {
   await a.page.click("#order");
   await until("the order after the sleep", async () => (await b.page.locator("#orders li").count()) === 1 && !(await b.page.locator("#items li").count()));
   assert.equal(links.length, 1);
-  assert.equal((await a.text("#error"))[0], "");
+  // (and from one that says it and goes)
+  await nap(13_000);
+  await a.page.locator("#products button").first().click();
+  await a.page.close();
+  await until("what was put in by who has left", async () => (await b.page.locator("#items li").count()) === 1);
 }
 /** The clock of a room that sleeps, with nobody there. */
 async function clock() {

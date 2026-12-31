@@ -8,6 +8,12 @@ import { Cloud } from "./workers.js";
 
 const TABLE = SQLITE.replace("columns=", 'room-column="room" columns='),
   ROOMS: Files = { "access.js": ACCESS, "server.html": RULES + TABLE },
+  /** どの値にも、残す所がある。 */
+  KEPT: Files = {
+    "server.html": RULES.replace(' unsaved="title"', "") + TABLE,
+    "access.js": ACCESS.replace("title: t.text(50), ", "").replace('"title", ', ""),
+    "state.js": STATE.replace('"title", ', ""),
+  },
   QUIET = 30_000;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-31T10:00:00Z") });
@@ -101,7 +107,7 @@ describe("部屋", () => {
 
 describe("眠りと目覚め", () => {
   it("だれも何も言わなければ眠り、つながりはそのまま、最初の頼みから果たす", async () => {
-    const c = await Cloud.of(files({ ...ROOMS, "server.html": RULES.replace(' unsaved="title"', "") + TABLE, "access.js": ACCESS.replace("title: t.text(50), ", "").replace('"title", ', ""), "state.js": STATE.replace('"title", ', "") })),
+    const c = await Cloud.of(files(KEPT)),
       a = await page(c),
       b = await page(c, "bob");
     await a.open();
@@ -203,6 +209,91 @@ describe("眠りと目覚め", () => {
   });
 });
 
+describe("眠りの境目", () => {
+  it("眠っている部屋に言って、すぐ閉じたページの変更も、残る", async () => {
+    const c = await Cloud.of(files(ROOMS)),
+      a = await page(c);
+    await a.open();
+    const cell = c.cell("a");
+    cell.sleep();
+    void a.add("items", item("1")).catch(() => {});
+    void a.add("items", item("2")).catch(() => {});
+    await nap();
+    a.end.close();
+    expect(await until(() => cell.rows("SELECT id FROM item").length === 2)).toBe(true);
+    expect(await until(() => cell.room.sockets.size === 0)).toBe(true);
+  });
+  it("長いコマンドの途中では、眠らない", async () => {
+    let done = (): void => {};
+    vi.stubGlobal("slow", () => new Promise<void>((ok) => (done = ok)));
+    const dir = files({
+        ...KEPT,
+        "access.js": KEPT["access.js"]!.replace("write:", 'commands: { late: { allow: true, args: () => [], run: async (state, { write }) => { await globalThis.slow(); await write((s) => void (s.items = [{ id: "late", text: "late", done: false }])); } }, now: { allow: true, args: () => [], run: (_state, { refuse }) => refuse("not now") } }, write:'),
+      }),
+      c = await Cloud.of(dir),
+      a = await page(c);
+    await a.open();
+    expect(await fails(() => a.call("call", "now", []))).toContain("not now");
+    const r = a.call("call", "late", []);
+    await nap(20);
+    const cell = c.cell("a");
+    await cell.ring(Date.now() + 5 * QUIET);
+    done();
+    await r;
+    expect(cell.rows("SELECT id FROM item")).toEqual([{ id: "late" }]);
+    // 終われば、眠る
+    await cell.ring(Date.now() + 2 * QUIET);
+    expect(cell.room.app).toBeNull();
+  });
+  it("ページがつながっているあいだ、セッションは忘れられない", async () => {
+    const c = await Cloud.of(files({ ...ROOMS, "server.html": `${RULES.replace(' unsaved="title"', "")}${TABLE}<wcs-server-session path="./data/s.db" days="1" data-wcs="value: title"></wcs-server-session>` })),
+      a = await page(c);
+    await a.open();
+    await a.set("title", "kept");
+    const cell = c.cell("a");
+    await cell.ring(Date.now() + 5 * 86_400_000);
+    expect((await a.open()).title).toBe("kept");
+    a.end.close();
+    await cell.ring(Date.now() + 3 * 86_400_000);
+    expect(cell.tables()).toEqual([]);
+  });
+  it("目覚めに失敗したら、つなぎなおさせる", async () => {
+    const said = quiet(),
+      c = await Cloud.of(files(ROOMS)),
+      a = await page(c),
+      b = await page(c, "bob");
+    await a.open();
+    await b.open();
+    c.cell("a").sleep();
+    vi.stubEnv("ORIGINS", "");
+    void a.add("items", item("1")).catch(() => {});
+    expect(await until(() => a.code && b.code)).toBe(true);
+    expect([a.code, b.code]).toEqual([4503, 4503]);
+    expect(said.join()).toContain("ORIGINS");
+  });
+  it("眠っているあいだに最後の人が去れば、空の部屋は消える", async () => {
+    const c = await Cloud.of(files(KEPT)),
+      a = await page(c),
+      cell = c.cell("a");
+    await a.open();
+    await cell.ring(Date.now() + 2 * QUIET);
+    expect([cell.tables(), cell.alarm]).toEqual([["item"], null]);
+    a.end.close();
+    expect(await until(() => cell.kept.size === 0)).toBe(true);
+    expect(cell.tables()).toEqual([]);
+  });
+  it("一人ずつのアプリで、おかしなクッキーを持つブラウザーにも、新しいものを渡す", async () => {
+    vi.stubEnv("ORIGINS", "http://localhost:3000");
+    const access = ACCESS.replace(/authenticate[^]*?room:.*\n/, 'mode: "single",\n'),
+      c = await Cloud.of(files({ ...ROOMS, "access.js": access })),
+      r = await c.get("/", null, { headers: { cookie: "other=1; wcs_single=bad" } });
+    expect(r.status).toBe(200);
+    const cookie = r.headers.get("set-cookie")!.split(";")[0]!,
+      p = await c.dial(null, "", { cookie });
+    expect(typeof p).not.toBe("number");
+    expect(c.cells.size).toBe(1);
+  });
+});
 /** R2 の代役。 */
 class Bucket {
   readonly all = new Map<string, Uint8Array>();
@@ -383,6 +474,9 @@ describe("wcs-app-server worker", () => {
     const dir = files({ ...ROOMS, "worker/public/x.txt": "mine" });
     expect(await fails(() => workerOf(dir, join(dir, "state.js")))).toContain("was not made by this");
     expect(readFileSync(join(dir, "worker/public/x.txt"), "utf8")).toBe("mine");
+    const other = files({ ...ROOMS, "worker/index.js": "mine" });
+    expect(await fails(() => workerOf(other, join(other, "state.js")))).toContain("was not made by this");
+    expect(readFileSync(join(other, "worker/index.js"), "utf8")).toBe("mine");
   });
   it("バケットは、wrangler.jsonc に名前を書く", () => {
     const dir = files({ ...ROOMS, "server.html": `${RULES}${TABLE}<wcs-server-uploads bucket-env="MY_FILES" url="/up" accept=".txt" data-wcs="files: files"></wcs-server-uploads>` });

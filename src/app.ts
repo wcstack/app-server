@@ -52,6 +52,8 @@ export interface Platform {
   /** This is one room, and no other is ever opened here. */
   only?: { room: string | null };
   /** Calls `run` when `next()` ms are over, again and again. Gives what stops it. */
+  /** Runs a command of access.js: it is not put to sleep before that is over. */
+  command?<R>(run: () => R): R;
   clock?(key: string, next: () => number, run: () => Promise<void>): () => void;
 }
 export interface App {
@@ -223,6 +225,10 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
   const fromHere = (req: Request): boolean => origins.includes(req.headers.get("origin") ?? "");
   // (a property a component gives, or saves: the paths that are not gone with the process)
   const kept = parts.flatMap(({ bound, Kind }) => Object.entries(bound).flatMap(([p, path]) => (gives(Kind, p) ? [path] : [])));
+  const { command } = options.on,
+    commands = access.commands as Record<string, any> | undefined;
+  if (command && commands)
+    access.commands = Object.fromEntries(Object.entries(commands).map(([name, c]) => [name, { ...c, run: (...args: any[]) => command(() => c.run(...args)) }])) as SyncAccess["commands"];
   const sync = await createSync({ state, access, origins, recheck, unsaved: markup.unsaved, kept, ...(away ? {} : { open }) });
 
   /** One clock for all rooms. When it is due every room has its turn, those too that nobody is in and only the stores know of. */
@@ -272,7 +278,13 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
     if (away) {
       // (with the cookie that it is about to get: to the room it is one that has it)
       const as = new Request(req);
-      if (isNew(req, v)) as.headers.set("cookie", [req.headers.get("cookie"), v.cookie!.split(";")[0]].filter(Boolean).join("; "));
+      if (isNew(req, v)) {
+        const cookie = v.cookie!.split(";")[0]!,
+          // (instead of one of that name that is no good)
+          name = cookie.slice(0, cookie.indexOf("=") + 1),
+          rest = (req.headers.get("cookie") ?? "").split(/;\s*/).filter((c) => c && !c.startsWith(name));
+        as.headers.set("cookie", [...rest, cookie].join("; "));
+      }
       return away(v.room, as);
     }
     const { search } = new URL(req.url);

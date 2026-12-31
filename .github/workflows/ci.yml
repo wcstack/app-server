@@ -91,8 +91,11 @@ jobs:
           mkdir -p /tmp/s3/bucket /tmp/gcs/bucket
           docker run -d --network host -v /tmp/s3:/s3 --entrypoint versitygw versity/versitygw:v1.12.0 --access test --secret testsecret --region us-east-1 --port 127.0.0.1:4711 posix /s3
           for p in 4711; do timeout 60 bash -c "until (echo > /dev/tcp/127.0.0.1/$p) 2> /dev/null; do sleep 0.5; done"; done
+      # (Cloudflare's own runtime, on this machine)
+      - run: npm install --prefix /tmp/wrangler wrangler@4.177.0
       - run: npm run test:e2e
         env:
+          WRANGLER: /tmp/wrangler/node_modules/.bin/wrangler
           RUNTIMES: node,bun,deno
           DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
           S3_AT: http://127.0.0.1:4711

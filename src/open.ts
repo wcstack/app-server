@@ -23,20 +23,21 @@ export function originsOf(text: string | undefined, host: string, port: number):
   return [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
 }
 /** (nothing else of the app's directory is sent) */
-export function onePiece(state: string, text: string): void {
-  const more = /^\s*(?:import\b\s*["'{*\w]|export\b[^"'`;]*\bfrom\s*["'])[^\n]*/m.exec(text);
+export function sentOf(dir: string, state: string, client = fileURLToPath(new URL("./client.js", import.meta.url))): Map<string, string> {
+  const file = join(dir, state),
+    more = /^\s*(?:import\b\s*["'{*\w]|export\b[^"'`;]*\bfrom\s*["'])[^\n]*/m.exec(readFileSync(file, "utf8"));
   if (more) throw new Error(`${state}: a page cannot have what it imports, it is one file: ${more[0].trim()}`);
+  return new Map([
+    ["/wcs-client.js", client],
+    [decodeURIComponent(new URL(state, "http://localhost/").pathname), file],
+  ]);
 }
 export function optionsOf(dir: string, develop: boolean): AppOptions {
   dir = realpathSync(resolve(dir));
   const text = (name: string): string => readFileSync(join(dir, name), "utf8"),
     server = text("server.html"),
     { state } = readMarkup(server, components),
-    only = new Map([
-      ["/wcs-client.js", fileURLToPath(new URL("./client.js", import.meta.url))],
-      [decodeURIComponent(new URL(state, "http://localhost/").pathname), join(dir, state)],
-    ]);
-  onePiece(state, text(state));
+    only = sentOf(dir, state);
   return {
     server,
     index: text("index.html"),

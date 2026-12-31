@@ -79,9 +79,11 @@ export class Session extends Component {
             own.old.run(Date.now() - o.keep);
           });
         },
-        next: () => {
-          const { used } = own.first.get();
-          return used === null ? null : Math.max(used + o.keep, next);
+        next(live) {
+          const { used } = own.first.get(),
+            // (in time, where somebody is here: for one that has slept until it was too old it would be gone)
+            soon = [...live].some((m) => m instanceof Session && m.here) ? each : 0;
+          return used === null ? null : Math.max(used + o.keep - soon, next);
         },
       };
     });

@@ -8,7 +8,7 @@
 import { DurableObject, env } from "cloudflare:workers";
 import { Socket } from "@wcstack/sync";
 import { type App, type AppOptions, createApp, type Platform } from "../app.js";
-import { FRAME } from "../base.js";
+import { FRAME, ONE } from "../base.js";
 import { components } from "../components/cloudflare.js";
 import { hold } from "../components/intake.js";
 import { ofRoom, type RoomDatabases } from "../components/room.js";
@@ -30,11 +30,11 @@ hold.most = 24 << 20;
 const SIGNED_OUT = 4401,
   REFUSED = 4403,
   AGAIN = 4503;
+/** How long nobody says anything before a room goes to sleep (ms). */
+const quiet = (): number => number("QUIET", 30_000);
 const number = (name: string, usual: number): number => +(process.env[name] ?? usual);
 /** For a page that is connected: a change far ahead of what it has, so it asks for all there is (`open`) on the connection it has. */
 const LOOK = JSON.stringify({ type: "update", name: "patch", value: { rev: Number.MAX_SAFE_INTEGER, ops: [] } });
-/** The name of the only one, in an app without rooms. (No room can have it.) */
-const ONE = "no.rooms";
 const isSocket = (req: Request): boolean => req.headers.get("upgrade")?.toLowerCase() === "websocket";
 /** What is refused at the handshake a page cannot read: it is let in, told, and let go. */
 function tell(code: number): Response {
@@ -46,7 +46,7 @@ function tell(code: number): Response {
 
 export function onCloudflare({ server, index, modules, texts, files }: Program): { worker: { fetch(req: Request): Promise<Response> }; Room: typeof DurableObject } {
   const known = new Set(files);
-  function open(room: string | null, on: Pick<Platform, "sqlite" | "away" | "only" | "clock">): Promise<App> {
+  function open(room: string | null, on: Pick<Platform, "sqlite" | "away" | "only" | "clock" | "command">): Promise<App> {
     const { ORIGINS } = process.env;
     if (!ORIGINS) throw new Error("ORIGINS is needed: the site's own address, as a browser shows it (vars of wrangler.jsonc: https://shop.example)");
     const options: AppOptions = {
@@ -95,10 +95,17 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
     private app: Promise<App> | null = null;
     /** What is still being put away. */
     private ending: Promise<void> | undefined;
-    private readonly sockets = new Map<any, Socket>();
+    /** `ready`: it is known who it is, and what they said meanwhile is taken. */
+    private readonly sockets = new Map<any, { s: Socket; ready: Promise<void> }>();
+    /** Those that were ended here: what still comes from them is not heard. */
+    private readonly over = new WeakSet<any>();
     private readonly clocks = new Map<string, { next(): number; run(): Promise<void> }>();
     private databases: RoomDatabases = ofRoom(this.ctx.storage);
-    /** Requests that are not answered yet. */
+    /** (an object that an alarm woke may not know its name) */
+    private readonly name: string = this.ctx.id.name ?? this.kv.get("name");
+    /** What its pages share is gone when it sleeps. */
+    private loose = false;
+    /** What is not over yet: requests, commands. */
     private busy = 0;
     /** When somebody said something last. */
     private last = 0;
@@ -115,16 +122,11 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
       if (at === null) this.kv.delete(`due ${key}`);
       else if (this.kv.get(`due ${key}`) !== at) this.kv.put(`due ${key}`, at);
     }
-    /** (an object that an alarm woke may not know its name) */
-    private get name(): string {
-      return this.ctx.id.name ?? this.kv.get("name");
-    }
     private open(): Promise<App> {
       if (this.app) return this.app;
       const app = (async () => {
         await this.ending;
         this.databases = ofRoom(this.ctx.storage);
-        this.clocks.clear();
         const room = this.name === ONE ? null : this.name;
         const made = await open(room, {
           sqlite: this.databases,
@@ -134,9 +136,11 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
             if (this.kv.get(`due clock ${key}`) === undefined) this.setDue(`clock ${key}`, Date.now() + next());
             return () => {};
           },
+          command: (run) => this.during(run),
         });
         // (one that is not in server.html any more)
         for (const [key] of this.due()) if (key.startsWith("due clock ") && !this.clocks.has(key)) this.kv.delete(key);
+        this.loose = made.loose;
         this.resume(made);
         return made;
       })();
@@ -147,50 +151,75 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
     /** The pages that are connected, and of which this program knows nothing: it slept. */
     private resume(app: App): void {
       for (const ws of this.ctx.getWebSockets()) {
-        if (this.sockets.has(ws) || ws.readyState !== 1) continue;
+        if (ws.readyState !== 1) continue;
         this.last = Date.now();
-        const from = ws.deserializeAttachment();
-        // (it comes again by itself)
-        if (!from) ws.close(AGAIN);
-        else {
-          this.join(app, ws, new Request(from.url, { headers: from.headers }));
-          ws.send(LOOK);
-        }
+        if (this.join(app, ws)) ws.send(LOOK);
       }
     }
-    private join(app: App, ws: any, req: Request): void {
-      // (one that is put to sleep is over for the app, and the page does not notice)
-      const s: Socket = new Socket({ send: (text) => ws.send(text), close: (code) => void (this.sockets.delete(ws) && ws.close(code)) });
-      this.sockets.set(ws, s);
-      app.connect(req, s).catch((e) => console.error(e));
+    /** `from`: what it asked for the connection with. */
+    private join(app: App, ws: any, from: Pick<Request, "url" | "headers"> | null = ws.deserializeAttachment()): Socket | null {
+      if (!from) {
+        this.shut(ws, AGAIN);
+        return null;
+      }
+      const s: Socket = new Socket({
+        send: (text) => void (ws.readyState === 1 && ws.send(text)),
+        // (one that is put to sleep is over for the app, and the page does not notice)
+        close: (code) => void (this.sockets.has(ws) && this.shut(ws, code)),
+      });
+      const ready = app
+        .connect(new Request(from.url, { headers: from.headers }), s)
+        .catch((e) => console.error(e))
+        // (it said something, and was gone before this was awake)
+        .then(() => void (ws.readyState !== 1 && this.webSocketClose(ws)));
+      this.sockets.set(ws, { s, ready });
+      return s;
     }
-    /** It is not put to sleep before `fn` is over. */
-    private async use<R>(fn: () => R | Promise<R>): Promise<R> {
-      this.busy++;
-      try {
-        return await fn();
-      } finally {
+    /** (it comes again by itself, unless the code says that it may not) */
+    private shut(ws: any, code: number): void {
+      this.over.add(ws);
+      this.sockets.delete(ws);
+      ws.close(code);
+    }
+    /** It is not put to sleep before `run` is over. */
+    private during<R>(run: () => R): R {
+      const over = (): void => {
         this.busy--;
         this.last = Date.now();
-        await this.plan();
+        this.plan().catch((e) => console.error(e));
+      };
+      this.busy++;
+      let r: any;
+      try {
+        r = run();
+      } catch (e) {
+        over();
+        throw e;
       }
+      if (typeof r?.then === "function") return r.finally(over);
+      over();
+      return r;
+    }
+    /** (what nothing keeps would be gone: then it stays awake while somebody is here) */
+    private get still(): boolean {
+      return !this.busy && !(this.loose && this.sockets.size);
     }
     /** Sets the alarm to what comes first. */
     private async plan(): Promise<void> {
       const now = Date.now();
       if (this.app) this.setDue("stores", this.databases.next());
       const all = this.due().map(([, at]) => at);
-      if (this.app) all.push(this.last + number("QUIET", 30_000));
+      if (this.app && this.still) all.push(this.last + quiet());
       if (!all.length) return;
       const at = Math.max(now + 1000, Math.min(...all));
       // (one that is earlier plans anew)
       if (this.next !== undefined && this.next > now && this.next <= at) return;
       this.next = at;
-      if (!this.ctx.id.name || this.kv.get("name") === undefined) this.kv.put("name", this.name);
+      if (this.kv.get("name") === undefined) this.kv.put("name", this.name);
       await this.ctx.storage.setAlarm(at);
     }
     async fetch(req: Request): Promise<Response> {
-      return this.use(async () => {
+      return this.during(async () => {
         const app = await this.open();
         if (!isSocket(req)) return app.serve(req);
         const { 0: page, 1: ws } = new (globalThis as any).WebSocketPair();
@@ -205,19 +234,33 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
       });
     }
     async webSocketMessage(ws: any, data: string | ArrayBuffer): Promise<void> {
-      await this.use(async () => {
+      await this.during(async () => {
         if ((typeof data === "string" ? data.length : data.byteLength) > FRAME) {
-          await this.webSocketClose(ws);
-          return ws.close(1009);
+          const s = this.sockets.get(ws)?.s;
+          this.shut(ws, 1009);
+          return s?.closed();
         }
-        await this.open();
-        this.sockets.get(ws)?.received(data);
+        let app: App;
+        try {
+          app = await this.open();
+        } catch (e) {
+          // what was said is not done: they come again, and say it again
+          console.error(e);
+          for (const w of this.ctx.getWebSockets()) if (w.readyState === 1) this.shut(w, AGAIN);
+          return;
+        }
+        if (!this.over.has(ws)) (this.sockets.get(ws)?.s ?? this.join(app, ws))?.received(data);
       });
     }
     async webSocketClose(ws: any): Promise<void> {
-      const s = this.sockets.get(ws);
-      this.sockets.delete(ws);
-      s?.closed();
+      await this.during(async () => {
+        const c = this.sockets.get(ws);
+        await c?.ready;
+        this.sockets.delete(ws);
+        c?.s.closed();
+      });
+      await this.ending;
+      await this.clear();
     }
     webSocketError(ws: any): Promise<void> {
       return this.webSocketClose(ws);
@@ -253,8 +296,7 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
       }
       if (this.app) {
         const app = await this.app;
-        // (what nothing keeps would be gone: then it stays awake while somebody is here)
-        if (!this.busy && Date.now() - this.last >= number("QUIET", 30_000) && !(app.loose && this.sockets.size)) await this.sleep(app);
+        if (this.still && Date.now() - this.last >= quiet()) await this.sleep(app);
       } else await this.clear();
     }
     private sleep(app: App): Promise<void> {
@@ -268,7 +310,7 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
     }
     /** Somebody who only looked leaves nothing, not even an empty table. */
     private async clear(): Promise<void> {
-      if (this.name === ONE || this.app || this.ctx.getWebSockets().some((ws: any) => ws.readyState === 1) || !this.databases.bare()) return;
+      if (this.name === ONE || this.app || this.busy || this.ctx.getWebSockets().some((ws: any) => ws.readyState === 1) || !this.databases.bare()) return;
       this.next = undefined;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();

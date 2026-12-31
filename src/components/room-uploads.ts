@@ -1,7 +1,7 @@
 /** `<wcs-server-uploads bucket-env url accept max max-files max-total>` at Cloudflare: the list in the room's database, the content in R2. */
 import type { RowChanges } from "@wcstack/state/hub";
 import type { User } from "@wcstack/sync";
-import { type Attrs, amount, type Here, NAME, refused, stale, type Where } from "../base.js";
+import { type Attrs, amount, type Here, NAME, ONE, refused, stale, type Where } from "../base.js";
 import { type Joined, nobody } from "./database.js";
 import { type Keeper, type Limits, sizes, takeIn } from "./intake.js";
 import { accepted, typeOf } from "./names.js";
@@ -124,8 +124,7 @@ export class RoomUploads extends Shown implements Keeper {
   }
 }
 const rowOf = ({ id, name, size, at, owner }: Line): Row => ({ id, name, type: typeOf(name), size, at, owner });
-/** (the name of a room has no dot) */
-const keyOf = ({ cloud }: Where, id: string): string => `${cloud!.room ?? "no.rooms"}/${id}`;
+const keyOf = ({ cloud }: Where, id: string): string => `${cloud!.room ?? ONE}/${id}`;
 const statements = (sql: (text: string) => { all(...a: any[]): any[]; get(...a: any[]): any; run(...a: any[]): unknown }) => ({
   all: sql("SELECT * FROM wcs_upload WHERE url = ? AND due IS NULL"),
   one: sql("SELECT * FROM wcs_upload WHERE id = ? AND url = ?"),
