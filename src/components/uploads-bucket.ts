@@ -9,7 +9,7 @@ import { Ledger } from "./ledger.js";
 import type { Link } from "./links.js";
 import { accepted, typeOf } from "./names.js";
 import { Postgres } from "./postgres.js";
-import { type Found, onlyNamed, type Row, Shown } from "./shown.js";
+import { type Found, fromStorage, onlyNamed, type Row, Shown } from "./shown.js";
 
 interface Options extends Limits {
   link: Link;
@@ -127,23 +127,7 @@ export class BucketUploads extends Shown implements Keeper {
     this.all = new Map(this.rows.rows.map((r) => [r.id, { ...r, type: typeOf(r.name) }]));
   }
   protected find(r: Row): Found {
-    return {
-      size: r.size,
-      // (what is under an id never changes)
-      etag: `"${r.id}"`,
-      sound: true,
-      body: async () => {
-        try {
-          const got = await this.ledger.get(this.room, r.id);
-          if (got?.size === r.size) return got.body;
-          await got?.body?.cancel();
-          console.error(`<wcs-server-uploads>: ${r.id}: ${got ? `${got.size} bytes, not ${r.size}` : "not in the bucket"}`);
-        } catch (e: any) {
-          console.error(e.message);
-        }
-        return null;
-      },
-    };
+    return fromStorage(r, () => this.ledger.get(this.room, r.id));
   }
   protected take(req: Request, user: User): Promise<Response> {
     return takeIn(req, user, this.o, this, this.where);

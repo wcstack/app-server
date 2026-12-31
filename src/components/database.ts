@@ -1,96 +1,49 @@
-/** One connection for the same tag in every room: a visitor costs no open file. */
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+/** What the tags that keep something in SQLite ask of whoever has it: files on the disk (disk.ts), or the database of a room at Cloudflare (room.ts). */
+import type { Where } from "../base.js";
 
+export interface Statement {
+  all(...args: any[]): any[];
+  get(...args: any[]): any;
+  run(...args: any[]): unknown;
+}
+export interface Database {
+  exec(sql: string): void;
+  prepare(sql: string): Statement;
+  /** All that `write` does, or none of it. Nobody else writes from its start on. Throws what a store throws. */
+  together(write: () => void): void;
+  close(): void;
+}
 export interface Member {
   /** Another program, or a member that shares the rows, wrote. Throws when it cannot be read: it is called again. */
   changed(): void;
 }
+/** One connection for the same tag in every room: a visitor costs no open file. */
 export interface Joined<Q> {
-  db: DatabaseSync;
+  db: Database;
   live: Set<Member>;
   own: Q;
   leave(member: Member): void;
 }
 /** For who only looks. */
 export const nobody: Member = { changed() {} };
-interface Made<Q> {
+export interface Made<Q> {
   own: Q;
-  /** With each look at the file. */
-  tick?(live: Set<Member>): void;
+  /** From time to time. */
+  tick?(live: Set<Member>): void | Promise<void>;
+  /** When `tick` has something to do (ms since 1970), for who does not look all the time. null: nothing. */
+  next?(live: ReadonlySet<Member>): number | null;
 }
-const open = new Map<string, Joined<any>>();
-
-export function join<Q>(key: string, file: string, member: Member, poll: number, make: (db: DatabaseSync) => Made<Q>): Joined<Q> {
-  let c = open.get(key) as Joined<Q> | undefined;
-  if (!c) {
-    mkdirSync(dirname(file), { recursive: true });
-    const fresh = !existsSync(file);
-    const db = new DatabaseSync(file, { timeout: 1000 });
-    try {
-      // (it stays with the file, so a file that was there keeps what it has)
-      if (fresh) db.exec("PRAGMA journal_mode = WAL");
-      const { own, tick } = make(db),
-        live = new Set<Member>(),
-        // (another number once another connection wrote)
-        asked = db.prepare("PRAGMA data_version"),
-        version = (): unknown => asked.get()!.data_version;
-      let seen = version(),
-        said = "";
-      // (what it could not read now, a table that is just being made anew, it asks for again)
-      const late = new Set<Member>();
-      const timer = setInterval(() => {
-        const wrong: string[] = [];
-        const attempt = (fn: () => void, m?: Member): void => {
-          try {
-            fn();
-          } catch (e: any) {
-            if (m) late.add(m);
-            wrong.push(e.message);
-          }
-        };
-        attempt(() => {
-          const v = version(),
-            due = v === seen ? [...late] : [...live];
-          seen = v;
-          late.clear();
-          for (const m of due) if (live.has(m)) attempt(() => m.changed(), m);
-          tick?.(live);
-        });
-        if (wrong.join() !== said && (said = wrong.join())) console.error(`${file}: ${said}`);
-      }, poll);
-      c = {
-        db,
-        live,
-        own,
-        leave(m) {
-          live.delete(m);
-          if (live.size) return;
-          clearInterval(timer);
-          open.delete(key);
-          db.close();
-        },
-      };
-    } catch (e) {
-      db.close();
-      throw e;
-    }
-    open.set(key, c);
-  }
-  c.live.add(member);
-  return c;
+export interface Databases {
+  /** What the names of the tags' own tables begin with, where the app's tables are beside them. */
+  own: string;
+  place(path: string | undefined, where: Where, no: (why: string) => never): string;
+  exists(file: string): boolean;
+  /** A connection to look at it with; to an empty one when it is not there. */
+  look(file: string): Database;
+  /** `poll`: every how many ms it is looked at (another program may write it). */
+  join<Q>(key: string, file: string, member: Member, poll: number, make: (db: Database) => Made<Q>): Joined<Q>;
+  /** What was done to a table. */
+  say(what: string): void;
 }
-/** All that `write` does, or none of it. Nobody else writes from its start on. */
-export function together(db: DatabaseSync, write: () => void): void {
-  try {
-    db.exec("BEGIN IMMEDIATE");
-    write();
-    db.exec("COMMIT");
-  } catch (e: any) {
-    if (db.isTransaction) db.exec("ROLLBACK");
-    if (e.stale || e.reason) throw e;
-    // (19: a constraint of the table)
-    throw Object.assign(e, { reason: (e.errcode & 0xff) === 19 ? "constraint" : "unavailable" });
-  }
-}
+/** ... `e`, as a store throws it. */
+export const failing = (e: any, constraint: boolean): any => (e.stale || e.reason ? e : Object.assign(e, { reason: constraint ? "constraint" : "unavailable" }));

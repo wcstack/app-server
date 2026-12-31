@@ -90,7 +90,7 @@ const DECLARATION = {
   commands: ["open", "push", "call", "window"].map((name) => ({ name, async: true })),
 };
 /** 標準の WebSocket の片側。 */
-class End extends EventTarget {
+export class End extends EventTarget {
   other!: End;
   readyState = 1;
   bufferedAmount = 0;
@@ -112,12 +112,10 @@ class End extends EventTarget {
 /** つながったページ。 */
 export class Page {
   readonly got: any[] = [];
-  readonly end = new End();
   private seq = 0;
   private readonly proxy: any;
-  constructor() {
-    this.end.other = new End();
-    this.end.other.other = this.end;
+  constructor(readonly end = new End()) {
+    if (!end.other) (end.other = new End()).other = end;
     this.proxy = createRemoteCoreProxy(DECLARATION as any, new WebSocketClientTransport(this.end as any));
     const { event, getter } = this.proxy.constructor.wcBindable.properties[0];
     this.proxy.addEventListener(event, (e: Event) => void (getter(e) && this.got.push(getter(e))));

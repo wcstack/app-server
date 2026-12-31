@@ -7,7 +7,7 @@ import type { Row } from "./shown.js";
 /** How many parts a form may have: one of a hundred thousand empty ones is read for a second, and nobody else is served meanwhile. */
 const PARTS = 200;
 /** Bytes in memory, of all and of each person: what is announced and does not come costs nobody anything. */
-export const HOLD = 64 << 20;
+export const hold = { most: 64 << 20 };
 let held = 0;
 const by = new Map<string, number>();
 /** A sender that says nothing for this long (ms) is not waited for, nor one that is slower than this (bytes a second) after that. */
@@ -26,16 +26,16 @@ export async function filesIn(req: Request, who: string, max: number, use: (file
   const length = +(req.headers.get("content-length") ?? Number.NaN);
   if (!Number.isSafeInteger(length)) return empty(411);
   // (one person has a quarter of it at most, and always enough for one file; `use` looks at each file)
-  const mine = Math.max(HOLD / 4, max + 65_536);
+  const mine = Math.max(hold.most / 4, max + 65_536);
   if (length > mine) {
     // (it is told once it has sent what it wanted to: before that it does not listen)
-    if (length <= HOLD) await drain(req);
+    if (length <= hold.most) await drain(req);
     return say(413, "too large");
   }
   let here = 0;
-  const hold = (n: number): boolean => {
+  const keep = (n: number): boolean => {
     const now = (by.get(who) ?? 0) + n;
-    if (n > 0 && (held + n > HOLD || now > mine)) return false;
+    if (n > 0 && (held + n > hold.most || now > mine)) return false;
     held += n;
     here += n;
     if (now > 0) by.set(who, now);
@@ -43,7 +43,7 @@ export async function filesIn(req: Request, who: string, max: number, use: (file
     return true;
   };
   try {
-    const body = await read(req, length, hold);
+    const body = await read(req, length, keep);
     if (body instanceof Response) return body;
     let files: globalThis.File[];
     try {
@@ -54,11 +54,11 @@ export async function filesIn(req: Request, who: string, max: number, use: (file
     }
     return files.length ? await use(files) : say(400, "no file");
   } finally {
-    hold(-here);
+    keep(-here);
   }
 }
 /** All of it, or what to answer instead. */
-async function read(req: Request, length: number, hold: (n: number) => boolean): Promise<Uint8Array | Response> {
+async function read(req: Request, length: number, keep: (n: number) => boolean): Promise<Uint8Array | Response> {
   const from = req.body?.getReader(),
     all: Uint8Array[] = [],
     start = Date.now();
@@ -83,9 +83,9 @@ async function read(req: Request, length: number, hold: (n: number) => boolean):
         return say(400, "not a form");
       }
       // (too much at once: the rest is read, and thrown away)
-      if (!busy && !hold(r.value.byteLength)) {
+      if (!busy && !keep(r.value.byteLength)) {
         busy = true;
-        hold(-all.splice(0).reduce((n, c) => n + c.byteLength, 0));
+        keep(-all.splice(0).reduce((n, c) => n + c.byteLength, 0));
       }
       if (!busy) all.push(r.value);
     }
@@ -113,7 +113,7 @@ export interface Limits {
 }
 export function sizes(attrs: Attrs, no: (why: string) => never): { max: number; total: number } {
   const max = amount(attrs.max, 10 << 20, no, "max");
-  if (max > HOLD / 2) no(`max is ${HOLD / 2} at most: a file is held in memory while it comes in`);
+  if (max > hold.most / 2) no(`max is ${hold.most / 2} at most: a file is held in memory while it comes in`);
   return { max, total: amount(attrs["max-total"], 100 * max, no, "max-total") };
 }
 /** Who keeps the files. */
@@ -129,7 +129,7 @@ export async function takeIn(req: Request, user: User, o: Limits, k: Keeper, { h
   if (req.method !== "POST") return empty(405);
   // (another site's page sends this person's cookie too)
   if (!allowed(req)) {
-    if (+(req.headers.get("content-length") ?? 0) <= HOLD) await drain(req);
+    if (+(req.headers.get("content-length") ?? 0) <= hold.most) await drain(req);
     return say(403, "another site");
   }
   return filesIn(req, JSON.stringify(user.id), o.max, async (files) => {

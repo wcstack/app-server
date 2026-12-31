@@ -1,3 +1,4 @@
+import { ONE } from "../base.js";
 import { randomUUID } from "node:crypto";
 import type { Bucket } from "./buckets.js";
 import { type Link, ownTable } from "./links.js";
@@ -43,7 +44,7 @@ export class Ledger {
   }
   /** (the name of a room has no dot) */
   private key(room: string | null, id: string): string {
-    return `${this.bucket.prefix}${this.table}/${room ?? "no.rooms"}/${id}`;
+    return `${this.bucket.prefix}${this.table}/${room ?? ONE}/${id}`;
   }
   /** Counts it, unless the room is full: on all servers together. */
   async begin(room: string | null, id: string, size: number, count: number, total: number): Promise<boolean> {

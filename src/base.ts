@@ -1,6 +1,7 @@
 /** What every server component is made of. */
 import type { StateHub } from "@wcstack/state/hub";
 import type { User } from "@wcstack/sync";
+import type { Databases } from "./components/database.js";
 import type { Links } from "./components/links.js";
 import type { Field } from "./shape.js";
 
@@ -21,7 +22,20 @@ export interface Where {
   /** What access.shape says of a row of the list the tag is bound to. */
   fields: Map<string, Field>;
   /** The app's connections to PostgreSQL. */
-  links: Links;
+  links: Linked;
+  sqlite: Databases;
+  /** At Cloudflare. */
+  cloud?: Cloud;
+}
+/** (without the program that speaks to PostgreSQL, where there is none) */
+export type Linked = Pick<Links, "of" | "end">;
+export interface Cloud {
+  /** The one room there is; null: the app has none, or this is the Worker before them. */
+  room: string | null;
+  /** The files of the app that come with the program. */
+  texts: ReadonlyMap<string, string>;
+  /** What wrangler.jsonc gives the program under a name. */
+  binding(name: string): any;
 }
 /** ... and when it is made for a room. */
 export interface Here extends Where {
@@ -47,6 +61,10 @@ export interface Core extends EventTarget {
   /** A request to its `url`, by somebody who may enter the room. `id`: what comes after it. */
   handle?(req: Request, who: { user: User; id: string | null }): Promise<Response>;
 }
+/** The most a page says at once. */
+/** In the place of a room's name, where there is only one state. (No room has it: a name has no dot.) */
+export const ONE = "no.rooms";
+export const FRAME = 1 << 20;
 /** A tag's class. */
 export interface Kind {
   new (attrs: any, where: Here): Core;

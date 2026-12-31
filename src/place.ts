@@ -9,13 +9,17 @@ export const inside = (from: string, to: string): boolean => {
   const way = relative(from, to);
   return way.split(sep)[0] !== ".." && resolve(from, way) === resolve(to);
 };
-/** Where `path` really is: neither `..` nor a link leads out of the app. What is written to is in data/ only. */
-export function place(path: string | undefined, { dir, data }: { dir: string; data: string }, room: string | null, readonly: boolean, no: (why: string) => never): string {
+/** `path`, which may have the room's name in it. */
+export function template(path: string | undefined, room: string | null, no: (why: string) => never): string {
   if (!path) return no("path=");
   if (path.includes("{room}") && room === null) no("this app has no rooms");
   // (`{room}.txt` and `{room}-notes.txt` are one file, for a room and another)
   if (path.replace(/(^|\/)\{room\}(?=\/|$)/, "").includes("{room}") || (path.includes("{room}") && path.split("/").includes(".."))) no("{room} is a directory, once: ./data/{room}/notes.txt");
-  const asked = resolve(dir, path.replaceAll("{room}", () => room!));
+  return path;
+}
+/** Where `path` really is: neither `..` nor a link leads out of the app. What is written to is in data/ only. */
+export function place(path: string | undefined, { dir, data }: { dir: string; data: string }, room: string | null, readonly: boolean, no: (why: string) => never): string {
+  const asked = resolve(dir, template(path, room, no).replaceAll("{room}", () => room!));
   if (!inside(resolve(dir), asked)) no("outside the app");
   // (what is there of the way to it)
   let up = dirname(asked);

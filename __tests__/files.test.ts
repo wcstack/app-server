@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../src/app.js";
-import { filesIn, HOLD, pace } from "../src/components/intake.js";
+import { filesIn, hold, pace } from "../src/components/intake.js";
 import { asName, isWhat } from "../src/components/names.js";
 import { ACCESS, ALONE, dial, endAll, fails, files, type Files, get, ORIGIN, quiet, RULES, SQLITE, start, STATE, until } from "./support.js";
 
@@ -202,7 +202,7 @@ describe("<wcs-server-uploads>", () => {
     expect(await why(UP().replace('url="/up"', ""))).toMatch(/an address of its own/);
     expect(await why(UP().replace(/accept="[^"]*"/, ""))).toMatch(/what may be in it/);
     expect(await why(UP().replace(/accept="[^"]*"/, 'accept="image/*"'))).toMatch(/is not like .png/);
-    expect(await why(UP(`max="${HOLD}"`))).toMatch(/at most/);
+    expect(await why(UP(`max="${hold.most}"`))).toMatch(/at most/);
     expect(await why(UP("", "./manuals"))).toMatch(/only what is in data\/ can be written/);
     expect(await why(UP(), ACCESS)).toMatch(/every room would/);
     expect(await why(UP() + DIR().replace("./manuals", "./public").replace("/manuals", "/up"))).toMatch(/<wcs-server-directory url="\/up">: an address of its own/);

@@ -3,6 +3,8 @@ import { parseFragment } from "parse5";
 import { parseBindTextsForElement } from "@wcstack/state/parser";
 import type { Attrs, Kind } from "./base.js";
 
+/** The tags there are. (`tag[url-env]`: with this attribute, it is another one.) A text: why it is not one here. */
+export type Tags = Readonly<Record<string, Kind | string>>;
 export interface Part {
   tag: string;
   attrs: Attrs;
@@ -49,7 +51,7 @@ function boundOf(tag: string, text: string): Record<string, string> {
   });
   return Object.fromEntries(all);
 }
-export function readMarkup(html: string, components: Readonly<Record<string, Kind>>): Markup {
+export function readMarkup(html: string, components: Tags): Markup {
   const nodes = (parseFragment(html).childNodes as any[]).filter((n) => {
     if (n.nodeName === "#text" && n.value.trim()) wrong(`"${n.value.trim().slice(0, 40)}" is no tag`);
     return n.tagName;
@@ -64,7 +66,8 @@ export function readMarkup(html: string, components: Readonly<Record<string, Kin
     const tag: string = n.tagName;
     const { "data-wcs": text = "", ...attrs } = Object.fromEntries(n.attrs.map((a: any) => [a.name, a.value])) as Attrs;
     const as = Object.keys(attrs).map((a) => `${tag}[${a}]`).find((k) => Object.hasOwn(components, k)) ?? tag,
-      Kind = Object.hasOwn(components, as) ? components[as] : undefined,
+      its = Object.hasOwn(components, as) ? components[as] : undefined,
+      Kind = typeof its === "string" ? wrong(`<${tag}>: ${its}`) : its,
       names = own.get(tag) ?? Kind?.attributes ?? wrong(`<${tag}> is not a server component`);
     // (a `readonly` misspelt would be a file anyone writes; and a tag that was not closed would be lost)
     for (const a of Object.keys(attrs)) if (!names.includes(a)) wrong(`<${tag}> has no "${a}"`);

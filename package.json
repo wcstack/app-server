@@ -8,7 +8,12 @@
     ".": {
       "types": "./dist/exports.d.ts",
       "import": "./dist/exports.js"
-    }
+    },
+    "./cloudflare": {
+      "types": "./dist/hosts/cloudflare.d.ts",
+      "import": "./dist/hosts/cloudflare.js"
+    },
+    "./hardened": "./dist/hardened.js"
   },
   "bin": {
     "wcs-app-server": "dist/cli.js"

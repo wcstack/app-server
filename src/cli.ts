@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `wcs-app-server dev|start|sql [dir]`: the app in a process that cannot make code from a string, reach a prototype by name, change a
+ * `wcs-app-server dev|start|sql|worker [dir]`: the app in a process that cannot make code from a string, reach a prototype by name, change a
  * built-in, start another process or a worker, read outside the app and the packages, or write outside `<dir>/data`.
  */
 import { spawn } from "node:child_process";
@@ -9,13 +9,24 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const [, , command = "", at = "."] = process.argv;
-if (!["dev", "start", "sql"].includes(command) || !existsSync(join(at, "server.html"))) {
+if (!["dev", "start", "sql", "worker"].includes(command) || !existsSync(join(at, "server.html"))) {
   console.error(`wcs-app-server dev [dir]     for writing the app: a table that is missing is made
 wcs-app-server start [dir]   for its users: a table is never changed
 wcs-app-server sql [dir]     prints what the tables still need
+wcs-app-server worker [dir]  writes [dir]/worker, the app as a program for Cloudflare Workers
 
 [dir] has server.html, index.html, and the files they name.${command ? `\n\n"${command}" "${at}": ${existsSync(join(at, "server.html")) ? "no such command" : "there is no server.html"}` : ""}`);
   process.exit(2);
+}
+if (command === "worker") {
+  const { workerOf } = await import("./worker.js");
+  try {
+    for (const said of workerOf(at)) console.info(said);
+    process.exit(0);
+  } catch (e: any) {
+    console.error(e.message);
+    process.exit(1);
+  }
 }
 const G = globalThis as any,
   runtime = G.Bun ? "bun" : G.Deno ? "deno" : "node",

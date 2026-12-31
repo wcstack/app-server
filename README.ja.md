@@ -47,6 +47,7 @@ TODO_HOOK_TOKEN=secret node dist/cli.js dev examples/todo    # http://localhost:
 wcs-app-server dev [dir]     作るとき: 足りない表や列を作る
 wcs-app-server start [dir]   使ってもらうとき: 表は変えない
 wcs-app-server sql [dir]     表にまだ要るSQLを表示する
+wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 ```
 
 **表はあなたのものです。** `start` は、表が `server.html` のとおりでなければ止まり、そうするためのSQLを示します。自分で実行するか、マイグレーションに入れてください(PostgreSQLでも、`start` に表を作る権限は要りません)。列の型、キー、行は、どちらのコマンドも変えません。足りない索引と、表を作ったときに無かった制約は、知らせるだけです。(`<wcs-server-session path>` は自分専用のファイルに値を置き、その一つの表は自分で作ります。`url-env` のときは、ほかと同じくあなたの表です。)
@@ -197,10 +198,38 @@ export default {
 | Node.js 22.13以上 | 権限の仕組み。**お勧め** |
 | Deno 2 | 権限の仕組み |
 | Bun 1.4 | なし。Bunには権限の仕組みが無い。`start` には `CAGE=outside` が要る。`data/` のほかは読み取り専用で、rootでないコンテナーが代わりをする、という宣言になる |
+| Cloudflare Workers | 実行環境そのもの。ディスクも、ほかのプロセスも無い |
+
+## Cloudflare Workers
+
+```bash
+npx wcs-app-server worker .          # ./worker を作る
+cd worker && npx wrangler dev        # http://localhost:8787/ すべてこのマシンの上で動く
+npx wrangler deploy                  # 先に、サイトの住所を wrangler.jsonc の ORIGINS に書く
+```
+
+部屋の一つひとつが、自分のSQLiteを持つ[Durable Object](https://developers.cloudflare.com/durable-objects/)になります。部屋のないアプリでは、それが一つだけです。手前のWorkerは、だれなのかと、どの部屋に入れるのかを確かめ、リクエストをそのまま渡します。部屋は自分でもう一度確かめ、だれが来たかについて、ほかの言うことを信じません。
+
+`worker/index.js` と `worker/public/` は、毎回作り直します。`wrangler.jsonc` と `.dev.vars` は最初に一度だけ作り、あとはあなたのものです。秘密の値は `wrangler secret put` で入れます。`RECHECK` もここの変数です。
+
+**部屋は休止します。** 30秒間(`QUIET`、ミリ秒)だれも何も言わず、動いているコマンドもないときです。ページはつながったままで、何も変わりません。`unsaved` のパスがある部屋は、人がいる間は休止しません。その間は料金がかかるので、残せるものは残してください。残すものが何もない部屋は消えます。
+
+| もの | Cloudflareでは |
+|---|---|
+| `<wcs-server-sqlite>`、`<wcs-server-session path>` | 部屋のデータベースに置く。部屋はアプリが動いている間にできるので、足りない表と列は自動で作る。すでにあるものは変えない。`shared` は使えない |
+| `<wcs-server-file>` | 部屋のデータベースの行になる。`readonly` のファイルは、プログラムと一緒に送る |
+| `<wcs-server-uploads>` | `bucket-env` はR2のバインディングの名前。`url-env` と `table` は書かない。ファイル一つは12MBまで |
+| `<wcs-server-schedule>` | `at` はUTC。休止している部屋も起こす。足した時計や変えた時計は、その部屋に次に人が来たときから動く |
+| `<wcs-server-env>`、`<wcs-server-webhook>` | ほかと同じ |
+| `<wcs-server-postgres>`、`<wcs-server-directory>` | 使えない |
+
+- **サインインしている人を、`access.js` の変数に覚えておくことはできません。** Workerと部屋は、メモリーを共有しないからです。署名したクッキーを使うか、ほかのサービスに尋ねてください(`examples/board` はメモリーに覚えているので、直す必要があります)。`mode: "single"` は、そのままで動きます。
+- `routes` はWorkerで動きます。そこから `app.recheck()` を呼んでも、部屋には届きません。サインアウトした人の接続は、`RECHECK` の間隔のうちに切れます。
+- `wrangler dev`(Cloudflareの実行環境を手元で動かすもの)で確かめました。実際のCloudflareには、まだ置いていません。
 
 ## しないこと
 
-- 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。Cloudflare Workersは、もとになった研究では動いていて、これから入れます。
+- 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。
 - PostgreSQLとバケットは、一台のマシンの上で試しただけです。バケットは、三つのストレージと同じに話すプログラムで確かめました。クラウドではまだ試していません。
 - ファイルは、読むときもサーバーを通ります。大きな動画には向きません。
 - 二つの表やファイルにまたがる変更は、順に保存します。後のほうが断れば、先のほうも元に戻します。その間にプロセスが強制的に止められると、先のほうにだけ残ります。
@@ -214,6 +243,8 @@ export default {
 npm run lint && npm run typecheck && npm run test:coverage
 npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # 例を、実際のブラウザーで
 ```
+
+`WRANGLER=…`(`wrangler` のパス)があると、Workersとしても動かします。
 
 `DATABASE_URL=postgres://…` があると、PostgreSQLのテストも動きます。どのテストも自分のスキーマを作り、終わったら消します。`S3_AT`、`GCS_AT`、`AZURE_AT` は、[versitygw](https://github.com/versity/versitygw)、[fake-gcs-server](https://github.com/fsouza/fake-gcs-server)、[Azurite](https://github.com/Azure/Azurite) が待っている場所です。始め方は `.github/workflows/ci.yml` にあります。
 

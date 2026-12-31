@@ -7,10 +7,9 @@ import { compile } from "@wcstack/server-lite";
 import { createStateHub, type StateHub } from "@wcstack/state/hub";
 import { createSync, type Sync, type SyncAccess, type Visit } from "@wcstack/sync";
 import { parse } from "parse5";
-import { type Core, empty, type Here, type Kind, say, sleep, type Where } from "./base.js";
-import { components } from "./components/index.js";
-import { Links } from "./components/links.js";
-import { type Part, readMarkup } from "./markup.js";
+import { type Cloud, type Core, empty, type Here, type Kind, type Linked, say, sleep, type Where } from "./base.js";
+import type { Databases } from "./components/database.js";
+import { type Part, readMarkup, type Tags } from "./markup.js";
 import { inside, meet, ROOM } from "./place.js";
 import { fieldsOf } from "./shape.js";
 
@@ -35,17 +34,37 @@ export interface AppOptions {
   /** The site's own addresses, as a browser names them: `["https://shop.example"]`. */
   origins: readonly string[];
   /** What a browser may have: `null` when there is no such file. */
-  file(pathname: string, req: Request): Response | null;
+  file(pathname: string, req: Request): Response | Promise<Response> | null;
   /** Tables that are missing are made (`dev`). */
   develop: boolean;
   /** Every how many ms each connection is looked at again. */
   recheck: number;
+  on: Platform;
+}
+/** What the app runs on. */
+export interface Platform {
+  components: Tags;
+  sqlite: Databases;
+  links(): Linked;
+  cloud?: Cloud;
+  /** The rooms are not here: a request for one is given to it. (null: the app's one state) */
+  away?(room: string | null, req: Request): Promise<Response>;
+  /** This is one room, and no other is ever opened here. */
+  only?: { room: string | null };
+  /** Calls `run` when `next()` ms are over, again and again. Gives what stops it. */
+  /** Runs a command of access.js: it is not put to sleep before that is over. */
+  command?<R>(run: () => R): R;
+  clock?(key: string, next: () => number, run: () => Promise<void>): () => void;
 }
 export interface App {
   serve(req: Request): Promise<Response>;
   /** Whether a page of this site asks for the connection. */
   allowed(req: Request): boolean;
   connect: Sync["connect"];
+  /** Where who asks may enter; or the status that tells why not. */
+  enter(req: Request): Promise<{ room: string | null } | 401 | 403>;
+  /** Some of what the pages share is gone with the process. */
+  loose: boolean;
   end(within?: number): Promise<void>;
 }
 /** The components of a room, and its page. */
@@ -57,8 +76,8 @@ interface Open {
 }
 
 /** What server.html, access.js and the state file say, looked at together. */
-async function read({ server, index, load, dir, data, develop }: AppOptions, links: Links) {
-  const markup = readMarkup(server, components),
+async function read({ server, index, load, dir, data, develop, on }: AppOptions, links: Linked) {
+  const markup = readMarkup(server, on.components),
     state = await load(markup.state),
     { receive = {}, routes = {}, ...access } = (await load(markup.access)) as AppAccess,
     { head, body, tail } = partsOf(index);
@@ -83,6 +102,8 @@ async function read({ server, index, load, dir, data, develop }: AppOptions, lin
       receive,
       fields: fieldsOf(access.shape, list),
       links,
+      sqlite: on.sqlite,
+      cloud: on.cloud,
     };
   };
   // With what it keeps in a database several servers may run it: what only one of them has would be another thing on each.
@@ -128,7 +149,7 @@ function partsOf(index: string): { head: string; body: string; tail: string } {
 }
 /** The SQL that the tables of server.html still need, file by file (`wcs-app-server sql`). */
 export async function sqlOf(options: AppOptions): Promise<{ at: string; sql: string[] }[]> {
-  const links = new Links();
+  const links = options.on.links();
   try {
     const { markup, where } = await read(options, links),
       all: { at: string; sql: string[] }[] = [];
@@ -140,7 +161,7 @@ export async function sqlOf(options: AppOptions): Promise<{ at: string; sql: str
 }
 
 export async function createApp(options: AppOptions): Promise<App> {
-  const links = new Links();
+  const links = options.on.links();
   try {
     return await made(options, links);
   } catch (e) {
@@ -148,13 +169,15 @@ export async function createApp(options: AppOptions): Promise<App> {
     throw e;
   }
 }
-async function made(options: AppOptions, links: Links): Promise<App> {
+async function made(options: AppOptions, links: Linked): Promise<App> {
   const { markup, state, access, routes, head, body, tail, alone, where } = await read(options, links),
     { parts, addresses, signIn } = markup,
     { origins, file, recheck } = options,
+    { away, only, clock = byTimer } = options.on,
     names = new Set(origins.map((o) => new URL(o).host)),
     own = new Map<string, (req: Request) => Promise<Response>>(),
-    doors = new Set(parts.flatMap((p) => (p.Kind.door ? [p.attrs.url!] : [])));
+    doors = new Set(parts.flatMap((p) => (p.Kind.door ? [p.attrs.url!] : []))),
+    hooks = new Set(parts.flatMap((p) => (p.attrs.url && !p.Kind.door ? [p.attrs.url] : [])));
   for (const [path, fn] of Object.entries(routes))
     if (typeof fn !== "function" || !addresses.add(path, false))
       throw new Error(`access: routes: "${path}" is an address of its own, like "/sign-in", with a function`);
@@ -162,11 +185,13 @@ async function made(options: AppOptions, links: Links): Promise<App> {
     const at = new URL(signIn, "http://localhost").pathname;
     if (at === "/" || (!Object.hasOwn(routes, at) && !file(at, new Request("http://localhost")))) throw new Error(`server.html: sign-in="${signIn}": there is no such page in public/, nor in routes of access.js`);
   } else if (signIn !== undefined && !/^https?:/.test(signIn)) throw new Error(`server.html: sign-in="${signIn}" is an address, like /sign-in.html`);
-  for (const p of parts) await p.Kind.start?.(p.attrs, where(p));
+  if (!away) for (const p of parts) await p.Kind.start?.(p.attrs, where(p));
 
   const first = (path: string): unknown => path.split(".").reduce((v: any, k) => v?.[k], state),
     opened = new Map<string | null, Open>();
   async function open(hub: StateHub, room: string | null): Promise<() => void> {
+    // (what it keeps would be put into another's place)
+    if (only && only.room !== room) throw new Error("another room's");
     const all: { core: Core; part: Part; off?: () => void }[] = [],
       clocks: Open["clocks"] = [];
     const close = (): void => {
@@ -200,10 +225,16 @@ async function made(options: AppOptions, links: Links): Promise<App> {
   const fromHere = (req: Request): boolean => origins.includes(req.headers.get("origin") ?? "");
   // (a property a component gives, or saves: the paths that are not gone with the process)
   const kept = parts.flatMap(({ bound, Kind }) => Object.entries(bound).flatMap(([p, path]) => (gives(Kind, p) ? [path] : [])));
-  const sync = await createSync({ state, access, origins, recheck, unsaved: markup.unsaved, kept, open });
+  const { command } = options.on,
+    commands = access.commands as Record<string, any> | undefined;
+  if (command && commands)
+    access.commands = Object.fromEntries(Object.entries(commands).map(([name, c]) => [name, { ...c, run: (...args: any[]) => command(() => c.run(...args)) }])) as SyncAccess["commands"];
+  const sync = await createSync({ state, access, origins, recheck, unsaved: markup.unsaved, kept, ...(away ? {} : { open }) });
 
   /** One clock for all rooms. When it is due every room has its turn, those too that nobody is in and only the stores know of. */
   const clocks = new Map<string, () => void>();
+  /** Whoever has a page open is there, though it was not drawn by this very server. */
+  const stays = parts.some((p) => "visited" in p.Kind.prototype);
   let ended = false;
   async function round(key: string): Promise<void> {
     const rooms = new Set(opened.keys());
@@ -220,24 +251,9 @@ async function made(options: AppOptions, links: Links): Promise<App> {
     }
   }
   for (const p of parts) {
-    if (!p.Kind.clock) continue;
+    if (away || !p.Kind.clock) continue;
     const { key, next } = p.Kind.clock(p.attrs, p.bound);
-    let busy = false;
-    const wait = (): void => {
-      clocks.set(
-        key,
-        sleep(next(), () => {
-          wait();
-          // (one that takes longer than the time between two is not done twice at once)
-          if (busy) return;
-          busy = true;
-          round(key)
-            .catch((e) => console.error(e))
-            .finally(() => (busy = false));
-        }),
-      );
-    };
-    if (!clocks.has(key)) wait();
+    if (!clocks.has(key)) clocks.set(key, clock(key, next, () => round(key).catch((e) => console.error(e))));
   }
 
   /** A browser that has not brought the cookie of `mode: "single"` has no state yet, but for the page. */
@@ -248,6 +264,7 @@ async function made(options: AppOptions, links: Links): Promise<App> {
   async function door(req: Request, at: string, id: string | null): Promise<Response> {
     const v = await sync.visit(req);
     if (v.status !== undefined || isNew(req, v)) return empty(v.status ?? 401);
+    if (away) return away(v.room, req);
     return sync.use(v.room, () => {
       const o = opened.get(v.room)!;
       o.visited();
@@ -258,6 +275,18 @@ async function made(options: AppOptions, links: Links): Promise<App> {
     const v = await sync.visit(req);
     if (v.status === 403) return say(403, "You may not enter here");
     if (v.status !== undefined) return signIn ? empty(303, { location: signIn }) : say(401, "Sign in first");
+    if (away) {
+      // (with the cookie that it is about to get: to the room it is one that has it)
+      const as = new Request(req);
+      if (isNew(req, v)) {
+        const cookie = v.cookie!.split(";")[0]!,
+          // (instead of one of that name that is no good)
+          name = cookie.slice(0, cookie.indexOf("=") + 1),
+          rest = (req.headers.get("cookie") ?? "").split(/;\s*/).filter((c) => c && !c.startsWith(name));
+        as.headers.set("cookie", [...rest, cookie].join("; "));
+      }
+      return away(v.room, as);
+    }
     const { search } = new URL(req.url);
     const drawn = await sync.use(v.room, (hub) => {
       const o = opened.get(v.room)!;
@@ -273,6 +302,7 @@ async function made(options: AppOptions, links: Links): Promise<App> {
     // (any name can be made to lead here: a page of that name would then be this very site to the browser)
     if (!names.has(req.headers.get("host") ?? host)) return say(421, "not a name of this site (ORIGINS)");
     if (ended) return empty(503, { "retry-after": "1" });
+    if (away && hooks.has(pathname)) return away(null, req);
     const hook = own.get(pathname);
     if (hook) return hook(req);
     const reads = req.method === "GET" || req.method === "HEAD";
@@ -290,10 +320,13 @@ async function made(options: AppOptions, links: Links): Promise<App> {
     if (!reads) return empty(405);
     return pathname === "/" ? page(req) : (file(pathname, req) ?? empty(404));
   }
-  // (whoever has a page open is there, though it was not drawn by this very server)
-  const stays = parts.some((p) => "visited" in p.Kind.prototype);
   return {
     allowed: sync.allowed,
+    loose: markup.unsaved.length > 0,
+    async enter(req) {
+      const v = await sync.visit(req);
+      return v.status ?? (isNew(req, v) ? 401 : { room: v.room });
+    },
     async connect(req, socket) {
       await sync.connect(req, socket);
       if (!stays) return;
@@ -315,5 +348,21 @@ async function made(options: AppOptions, links: Links): Promise<App> {
       await links.end();
     },
   };
+}
+/** ... where there is a process that stays. */
+function byTimer(_key: string, next: () => number, run: () => Promise<void>): () => void {
+  let stop: () => void,
+    busy = false;
+  const wait = (): void => {
+    stop = sleep(next(), () => {
+      wait();
+      // (one that takes longer than the time between two is not done twice at once)
+      if (busy) return;
+      busy = true;
+      void run().finally(() => (busy = false));
+    });
+  };
+  wait();
+  return () => stop();
 }
 const gives = (Kind: Kind, name: string): boolean => Kind.wcBindable.properties.some((p) => p.name === name);

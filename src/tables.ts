@@ -1,5 +1,5 @@
 /** What `columns=` and `index=` say, and what a table that is there still lacks of it. */
-import type { DatabaseSync } from "node:sqlite";
+import type { Database } from "./components/database.js";
 import { type Attrs, NAME, refused, type Where } from "./base.js";
 import type { Field } from "./shape.js";
 
@@ -102,7 +102,7 @@ const kind = (type: string): string => {
  * The SQL that makes the table what the tag says: none when it is so. What is there is never changed nor thrown away: where that would be
  * needed, `no` says what to do. `notes`: what a table that is there was not made with.
  */
-export function lacking(db: DatabaseSync, spec: Spec, no: (why: string) => never, fields: Map<string, Field>): Lacking {
+export function lacking(db: Database, spec: Spec, no: (why: string) => never, fields: Map<string, Field>): Lacking {
   const { table, columns, room } = spec;
   const keys = keysOf(spec);
   const has = db.prepare('SELECT name, type, "notnull" AS must, dflt_value AS other, pk FROM pragma_table_info(?)').all(table) as any[];
