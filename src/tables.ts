@@ -1,6 +1,6 @@
 /** What `columns=` and `index=` say, and what a table that is there still lacks of it. */
 import type { DatabaseSync } from "node:sqlite";
-import { NAME } from "./base.js";
+import { type Attrs, NAME, refused, type Where } from "./base.js";
 import type { Field } from "./shape.js";
 
 export interface Column {
@@ -30,11 +30,16 @@ export const indexesOf = (text: string): string[][] =>
     .split(";")
     .filter((x) => x.trim())
     .map((x) => x.split(",").map((n) => n.trim()));
-/** The names go into SQL as they are, so each has to be one. */
-export function named(spec: Spec, no: (why: string) => never): Spec {
+/** The names go into SQL as they are, so each has to be one; and whose the rows are is said. */
+export function named(spec: Spec, { shared }: Attrs, where: Where, no: (why: string) => never): Spec {
+  const { room } = spec;
+  if (where.room !== null && room === undefined && shared === undefined) no("every room would have every row: room-column, or shared");
+  if (room !== undefined && where.room === null) no("room-column: this app has no rooms");
+  if (room !== undefined && shared !== undefined) no("room-column or shared, not both");
   const all = [spec.table, spec.key, ...(spec.room === undefined ? [] : [spec.room]), ...spec.columns.map((c) => c.name), ...spec.indexes.flat()];
   for (const n of all) if (!NAME.test(n ?? "")) no(`"${n}" is not a name`);
   if (!spec.columns.some((c) => c.name === spec.key)) no(`columns= has no "${spec.key}", the key`);
+  if (room !== undefined && spec.columns.some((c) => c.name === room)) no(`"${room}" is the room's: not in columns=`);
   return spec;
 }
 /** What a column gives back as it got it. (Of a type that is not here, nothing is known: what is written is read again anyway.) */
@@ -49,6 +54,43 @@ export function holding({ columns }: Spec, fields: Map<string, Field>, no: (why:
     if (holds ? !kinds.some((k) => holds.includes(k)) : kinds.includes("flag")) no(`"${name}" is ${c.type}, and access.shape says ${kinds.join(" or ")}${kinds.includes("flag") ? ": boolean" : ""}`);
   }
 }
+/** Whether a database keeps it as it is: a NUL ends a text, half a character is none. (What a page sends is looked at before; this is for the server's own.) */
+const whole = (v: unknown): boolean => typeof v !== "string" || (!v.includes("\0") && v.isWellFormed());
+/** Throws when the columns cannot have the row. */
+export function fitting(row: any, columns: Column[]): void {
+  if (columns.some((c) => !whole(row[c.name]))) throw refused("constraint");
+  const lost = Object.keys(row).find((k) => row[k] !== undefined && !columns.some((c) => c.name === k));
+  if (lost !== undefined) throw refused("constraint", `a row has "${lost}", and columns= has not`);
+}
+/** A row as a table has it, and back. `flag`: what a boolean is there. A value that may be missing stays so. */
+export function coding(columns: Column[], fields: Map<string, Field>, flag: (v: boolean) => unknown): { out(r: any): any; in(r: any): any[] } {
+  const all = columns.map((c) => ({ ...c, maybe: fields.get(c.name)?.maybe ?? false }));
+  return {
+    out: (r) => Object.fromEntries(all.map((c) => [c.name, c.flag && !(c.maybe && r[c.name] === null) ? !!r[c.name] : r[c.name]])),
+    in: (r) => all.map((c) => (c.flag && !(c.maybe && r[c.name] == null) ? flag(!!r[c.name]) : (r[c.name] ?? null))),
+  };
+}
+/** What `lacking` found: made by `dev`; `start` says what is to be done, and does nothing. */
+export async function settle(name: string, { table, indexes, notes }: Lacking, make: ((sql: string[]) => void | Promise<void>) | null, no: (why: string) => never): Promise<void> {
+  for (const n of notes) console.warn(`${name}: ${n}`);
+  if (make) return make([...table, ...indexes]);
+  if (table.length) no(`the table is not as server.html says. Nothing was changed; this would make it so:\n  ${[...table, ...indexes].join(";\n  ")};`);
+  for (const i of indexes) console.warn(`${name}: there is no such index: ${i};`);
+}
+export interface Lacking {
+  table: string[];
+  indexes: string[];
+  notes: string[];
+}
+/** The columns that are new. `has`: those that are there; `must`: no row can be without one, and nothing fills it in. */
+export function added({ columns, room }: Spec, has: { name: string; must: boolean }[], fields: Map<string, Field>, no: (why: string) => never): { fresh: Column[]; bare: Column | undefined } {
+  for (const h of has)
+    if (h.must && h.name !== room && !columns.some((c) => c.name === h.name))
+      no(`its column "${h.name}" is not in columns=, and no row can be without it: drop it, give it a default, or let it be empty`);
+  const fresh = columns.filter((c) => !has.some((h) => h.name === c.name));
+  return { fresh, bare: fresh.find((c) => !c.flag && !/\bdefault\b/i.test(c.rest) && fields.get(c.name)?.maybe === false) };
+}
+export const missing = ({ name, type }: Column): string => `"${name}" is new, and the rows there are have none: "${name} ${type} DEFAULT …", or t.maybe(…) in access.js`;
 /** (a key is one room's: that another room has the same is neither in its way nor told) */
 export const keysOf = ({ key, room }: Spec): string[] => (room === undefined ? [key] : [key, room]);
 
@@ -60,7 +102,7 @@ const kind = (type: string): string => {
  * The SQL that makes the table what the tag says: none when it is so. What is there is never changed nor thrown away: where that would be
  * needed, `no` says what to do. `notes`: what a table that is there was not made with.
  */
-export function lacking(db: DatabaseSync, spec: Spec, no: (why: string) => never, fields: Map<string, Field>): { table: string[]; indexes: string[]; notes: string[] } {
+export function lacking(db: DatabaseSync, spec: Spec, no: (why: string) => never, fields: Map<string, Field>): Lacking {
   const { table, columns, room } = spec;
   const keys = keysOf(spec);
   const has = db.prepare('SELECT name, type, "notnull" AS must, dflt_value AS other, pk FROM pragma_table_info(?)').all(table) as any[];
@@ -85,13 +127,8 @@ export function lacking(db: DatabaseSync, spec: Spec, no: (why: string) => never
     if (h && kind(h.type) !== kind(type))
       no(`its column "${name}" is ${h.type}, and columns= says ${type}: give the new one another name, and copy what is in it`);
   }
-  for (const h of has)
-    if (h.must && h.other === null && !h.pk && h.name !== room && !columns.some((c) => c.name === h.name))
-      no(`its column "${h.name}" is not in columns=, and no row can be without it: drop it, or let it be empty`);
-  const fresh = columns.filter((c) => !by.has(c.name));
-  const bare = fresh.find((c) => !c.flag && !/\bdefault\b/i.test(c.rest) && fields.get(c.name)?.maybe === false);
-  if (bare && db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())
-    no(`"${bare.name}" is new, and the rows there are have none: "${bare.name} ${bare.type} DEFAULT …", or t.maybe(…) in access.js`);
+  const { fresh, bare } = added(spec, has.map((h) => ({ name: h.name, must: h.must && h.other === null && !h.pk })), fields, no);
+  if (bare && db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) no(missing(bare));
   const plain = (x: string): string => x.toLowerCase().replace(/\s+/g, " "),
     made = plain(String(db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE").get(table)?.sql)),
     notes = columns.filter((c) => c.rest && by.has(c.name) && !made.includes(plain(c.rest))).map((c) => `its column "${c.name}" was made without "${c.rest}", and the table does not look after it`);

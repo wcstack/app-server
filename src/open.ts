@@ -48,7 +48,7 @@ export function optionsOf(dir: string, develop: boolean): AppOptions {
 }
 /** The SQL that the app's tables still need. */
 export async function printSql(dir: string): Promise<void> {
-  for (const { path, sql } of await sqlOf(optionsOf(dir, false))) console.info(`-- ${path}\n${sql.map((q) => `${q};\n`).join("") || "-- (nothing)\n"}`);
+  for (const { at, sql } of await sqlOf(optionsOf(dir, false))) console.info(`-- ${at}\n${sql.map((q) => `${q};\n`).join("") || "-- (nothing)\n"}`);
 }
 /** SIGTERM: a cloud takes this server away in some seconds (10 at Cloud Run, 30 at ECS and Azure). */
 export function untilEnd(end: () => Promise<unknown>): void {

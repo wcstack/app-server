@@ -1,9 +1,8 @@
 import type { StatementSync } from "node:sqlite";
-import { type Attrs, amount, Component, declare, filled, type Here, refused, stale, type Where } from "../base.js";
+import { type Attrs, amount, Component, DAY, declare, filled, type Here, refused, stale, type Where } from "../base.js";
 import { place } from "../place.js";
 import { type Joined, join, type Member, nobody, together } from "./database.js";
 
-const DAY = 86_400_000;
 interface Options {
   file: string;
   /** How long a value nobody uses is kept (ms). */
@@ -18,6 +17,17 @@ interface Statements {
   del: StatementSync;
   old: StatementSync;
   rooms: StatementSync;
+}
+
+/** What a kept text is in the state at `name`. undefined: nothing is kept, or nothing that can be used, and the state has what it starts with. */
+export function reviving(start: unknown, { hub }: Here, name: string): (text: string | null) => unknown {
+  return (text) => {
+    if (text === null) return undefined;
+    const v = filled(start, JSON.parse(text));
+    if (hub.fits(name, v)) return v;
+    console.error(`<wcs-server-session>: what was kept at "${name}" is not as access.shape says any more: it starts anew`);
+    return undefined;
+  };
 }
 
 /**
@@ -89,7 +99,7 @@ export class Session extends Component {
   private readonly room: string;
   private readonly name: string;
   private readonly first: unknown;
-  private readonly fits: (v: unknown) => boolean;
+  private readonly revive: (text: string | null) => unknown;
   private readonly file: Joined<Statements>;
   private text: string | null;
   private here = false;
@@ -99,7 +109,7 @@ export class Session extends Component {
     this.room = where.room!;
     this.name = where.bound.value!;
     this.first = where.first(this.name);
-    this.fits = (v) => where.hub.fits(this.name, v);
+    this.revive = reviving(this.first, where, this.name);
     this.file = Session.join(this.o, this);
     this.text = this.read();
   }
@@ -119,15 +129,11 @@ export class Session extends Component {
     const now = this.read();
     if (now === null || now === this.text) return;
     this.text = now;
-    this.tell("value", this.value);
+    // (an event has no `undefined`: the state would get a null)
+    this.tell("value", this.value ?? this.first);
   }
-  /** undefined: nothing is kept, and the state has what it starts with. */
   get value(): unknown {
-    if (this.text === null) return undefined;
-    const v = filled(this.first, JSON.parse(this.text));
-    if (this.fits(v)) return v;
-    console.error(`<wcs-server-session>: what was kept at "${this.name}" is not as access.shape says any more: it starts anew`);
-    return undefined;
+    return this.revive(this.text);
   }
   /** (undefined: a change is taken back, and there was nothing before it) */
   save(v: unknown): void {
@@ -138,7 +144,7 @@ export class Session extends Component {
       const now = this.read();
       if (now !== null && now !== this.text) {
         this.text = now;
-        throw stale({ value: this.value });
+        throw stale({ value: this.value ?? this.first });
       }
       if (text === null) this.file.own.del.run(this.room, this.name);
       else this.file.own.put.run(this.room, this.name, text, Date.now());

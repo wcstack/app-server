@@ -17,6 +17,8 @@ export interface Markup {
   access: string;
   /** Where who is not signed in is sent to. */
   signIn: string | undefined;
+  /** Only one server runs the app, though what it keeps is in a database that many could share. */
+  alone: boolean;
   unsaved: string[];
   parts: Part[];
   addresses: Addresses;
@@ -54,14 +56,15 @@ export function readMarkup(html: string, components: Readonly<Record<string, Kin
   });
   const own = new Map([
     ["wcs-state", ["src"]],
-    ["wcs-server-access", ["src", "sign-in", "unsaved"]],
+    ["wcs-server-access", ["src", "sign-in", "unsaved", "instances"]],
   ]);
   const found: [tag: string, attrs: Attrs][] = [];
   const parts: Part[] = [];
   for (const n of nodes) {
     const tag: string = n.tagName;
     const { "data-wcs": text = "", ...attrs } = Object.fromEntries(n.attrs.map((a: any) => [a.name, a.value])) as Attrs;
-    const Kind = Object.hasOwn(components, tag) ? components[tag] : undefined,
+    const as = attrs["url-env"] !== undefined && Object.hasOwn(components, `${tag}[url-env]`) ? `${tag}[url-env]` : tag,
+      Kind = Object.hasOwn(components, as) ? components[as] : undefined,
       names = own.get(tag) ?? Kind?.attributes ?? wrong(`<${tag}> is not a server component`);
     // (a `readonly` misspelt would be a file anyone writes; and a tag that was not closed would be lost)
     for (const a of Object.keys(attrs)) if (!names.includes(a)) wrong(`<${tag}> has no "${a}"`);
@@ -76,6 +79,7 @@ export function readMarkup(html: string, components: Readonly<Record<string, Kin
   };
   const state = one("wcs-state", "the page's own state file"),
     access = one("wcs-server-access", "what can come in, and from whom");
+  if (![undefined, "one"].includes(access.instances)) wrong(`<wcs-server-access instances="${access.instances}">: only "one"`);
   const addresses = new Addresses();
   for (const { tag, attrs, Kind } of parts)
     if (Kind.attributes.includes("url") && !addresses.add(attrs.url ?? "", !!Kind.door))
@@ -84,6 +88,7 @@ export function readMarkup(html: string, components: Readonly<Record<string, Kin
     state: state.src!,
     access: access.src!,
     signIn: access["sign-in"],
+    alone: access.instances === "one",
     unsaved: (access.unsaved ?? "").split(",").map((p) => p.trim()).filter(Boolean),
     parts,
     addresses,
