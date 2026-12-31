@@ -1,6 +1,7 @@
 /** What every server component is made of. */
 import type { StateHub } from "@wcstack/state/hub";
 import type { User } from "@wcstack/sync";
+import type { Links } from "./components/links.js";
 import type { Field } from "./shape.js";
 
 /** The attributes of a tag. */
@@ -19,6 +20,8 @@ export interface Where {
   receive: Record<string, unknown>;
   /** What access.shape says of a row of the list the tag is bound to. */
   fields: Map<string, Field>;
+  /** The app's connections to PostgreSQL. */
+  links: Links;
 }
 /** ... and when it is made for a room. */
 export interface Here extends Where {
@@ -36,6 +39,8 @@ export interface Here extends Where {
 }
 
 export interface Core extends EventTarget {
+  /** Resolves once it has what it keeps: it is bound after that. */
+  readonly ready?: Promise<unknown>;
   /** Somebody is here (and not only the server's clock). */
   visited?(): void;
   close?(): void;
@@ -56,13 +61,13 @@ export interface Kind {
   /** Looks at what the tag says, and makes nothing. Throws. */
   check(attrs: Attrs, where: Where, bind: (core: object) => void): unknown;
   /** Once, before any room is opened. */
-  start?(attrs: Attrs, where: Where): void;
+  start?(attrs: Attrs, where: Where): void | Promise<void>;
   /** The rooms it has something of. */
-  rooms?(attrs: Attrs, where: Where): string[];
+  rooms?(attrs: Attrs, where: Where): string[] | Promise<string[]>;
   /** A clock for all rooms: its name, and how long until it is due. */
   clock?(attrs: Attrs, bound: Record<string, string>): { key: string; next(): number };
   /** The SQL its table needs to be as server.html says. */
-  sql?(attrs: Attrs, where: Where): string[];
+  sql?(attrs: Attrs, where: Where): string[] | Promise<string[]>;
 }
 
 export const declare = (properties: string[], inputs: string[] = []): any => ({
@@ -103,6 +108,7 @@ export function filled(first: unknown, v: unknown): unknown {
   return out;
 }
 
+export const DAY = 86_400_000;
 /** The longest a timer of the platform waits: with more it is due at once. */
 const LONGEST = 2 ** 31 - 1;
 /** `fn` once, `ms` from now, however long that is. Gives what stops it. */

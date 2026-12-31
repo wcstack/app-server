@@ -64,12 +64,12 @@ describe("表は、start では変えない", () => {
     const say = await fails(() => start(dir, { develop: false }));
     expect(say).toContain("Nothing was changed");
     expect(say).toContain(made);
-    expect(await sqlOf(optionsOf(dir, false))).toEqual([{ path: "./data/app.db", sql: ["PRAGMA journal_mode = WAL", made] }]);
+    expect(await sqlOf(optionsOf(dir, false))).toEqual([{ at: "./data/app.db", sql: ["PRAGMA journal_mode = WAL", made] }]);
     // dev が作れば、start でも動く
     await start(dir);
     await endAll();
     expect(await fails(() => start(dir, { develop: false }))).toBe("");
-    expect(await sqlOf(optionsOf(dir, false))).toEqual([{ path: "./data/app.db", sql: [] }]);
+    expect(await sqlOf(optionsOf(dir, false))).toEqual([{ at: "./data/app.db", sql: [] }]);
   });
   it("足りない索引は、知らせるだけ", async () => {
     const dir = files();

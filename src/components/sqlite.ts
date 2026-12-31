@@ -3,7 +3,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Query, RowChanges } from "@wcstack/state/hub";
 import { type Attrs, amount, Component, declare, type Here, refused, stale, type Where } from "../base.js";
 import { place } from "../place.js";
-import { type Column, columnsOf, holding, indexesOf, keysOf, lacking, named, type Spec } from "../tables.js";
+import { type Column, columnsOf, fitting, holding, indexesOf, keysOf, lacking, named, type Spec } from "../tables.js";
 import { type Joined, join, nobody, together } from "./database.js";
 
 interface Options extends Spec {
@@ -19,8 +19,6 @@ interface Statements {
   /** What pages asked, by its text. */
   asked: Map<string, StatementSync>;
 }
-/** Whether SQLite keeps it as it is: a NUL ends a text, half a character is none. (What a page sends is looked at before; this is for the server's own.) */
-const whole = (v: unknown): boolean => typeof v !== "string" || (!v.includes("\0") && v.isWellFormed());
 
 /**
  * `<wcs-server-sqlite path table key columns index room-column shared poll>`: `rows` is the table, saved row by row before anyone sees a
@@ -32,15 +30,11 @@ export class Sqlite extends Component {
   static readonly tables = { rows: { find: "find", get: "get", save: "save" } };
 
   static check(attrs: Attrs, where: Where): Options {
-    const { path, table = "", key = "id", columns = "", index = "", poll, "room-column": room, shared } = attrs;
+    const { path, table = "", key = "id", columns = "", index = "", poll, "room-column": room } = attrs;
     const no = (why: string): never => {
       throw new Error(`<wcs-server-sqlite table="${table}">: ${why}`);
     };
-    if (where.room !== null && room === undefined && shared === undefined) no("every room would have every row: room-column, or shared");
-    if (room !== undefined && where.room === null) no("room-column: this app has no rooms");
-    if (room !== undefined && shared !== undefined) no("room-column or shared, not both");
-    const spec = named({ table, key, columns: columnsOf(columns), indexes: indexesOf(index), room }, no);
-    if (room !== undefined && spec.columns.some((c) => c.name === room)) no(`"${room}" is the room's: not in columns=`);
+    const spec = named({ table, key, columns: columnsOf(columns), indexes: indexesOf(index), room }, attrs, where, no);
     holding(spec, where.fields, no);
     return { ...spec, file: place(path, where, null, false, no), poll: amount(poll, 500, no, "poll"), no };
   }
@@ -173,11 +167,7 @@ export class Sqlite extends Component {
     return s;
   }
   save({ put, del }: RowChanges): void {
-    for (const { row } of put) {
-      if (this.columns.some((c) => !whole(row[c.name]))) throw refused("constraint");
-      const lost = Object.keys(row).find((k) => row[k] !== undefined && !this.columns.some((c) => c.name === k));
-      if (lost !== undefined) throw refused("constraint", `a row has "${lost}", and columns= has not`);
-    }
+    for (const { row } of put) fitting(row, this.columns);
     const { one, put: insert, del: remove } = this.file.own;
     // (what is compared here is what is replaced: nobody else writes in between)
     const check = (key: any, was: any): void => {

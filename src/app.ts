@@ -2,14 +2,16 @@
  * An app of server.html, index.html, state.js and access.js, as requests and sockets see it. Nothing here knows what it runs on:
  * hosts/ has one host for each runtime, which gives it `Request`s and sockets.
  */
+import { resolve } from "node:path";
 import { compile } from "@wcstack/server-lite";
 import { createStateHub, type StateHub } from "@wcstack/state/hub";
 import { createSync, type Sync, type SyncAccess, type Visit } from "@wcstack/sync";
 import { parse } from "parse5";
 import { type Core, empty, type Here, type Kind, say, sleep, type Where } from "./base.js";
 import { components } from "./components/index.js";
+import { Links } from "./components/links.js";
 import { type Part, readMarkup } from "./markup.js";
-import { meet, ROOM } from "./place.js";
+import { inside, meet, ROOM } from "./place.js";
 import { fieldsOf } from "./shape.js";
 
 /** A path of the app's own: a sign-in, a download. A request that changes something reaches it from a page of this site only. */
@@ -55,7 +57,7 @@ interface Open {
 }
 
 /** What server.html, access.js and the state file say, looked at together. */
-async function read({ server, index, load, dir, data, develop }: AppOptions) {
+async function read({ server, index, load, dir, data, develop }: AppOptions, links: Links) {
   const markup = readMarkup(server, components),
     state = await load(markup.state),
     { receive = {}, routes = {}, ...access } = (await load(markup.access)) as AppAccess,
@@ -80,8 +82,20 @@ async function read({ server, index, load, dir, data, develop }: AppOptions) {
       develop,
       receive,
       fields: fieldsOf(access.shape, list),
+      links,
     };
   };
+  // With what it keeps in a database several servers may run it: what only one of them has would be another thing on each.
+  if (!markup.alone && markup.parts.some((p) => p.attrs["url-env"] !== undefined)) {
+    const other = (what: string, instead: string): never => {
+      throw new Error(`server.html: ${what}: several servers may run an app with a database, and each would have its own. ${instead}, or say <wcs-server-access instances="one">`);
+    };
+    for (const { tag, attrs, Kind } of markup.parts) {
+      if (attrs.path && inside(data, resolve(dir, attrs.path))) other(`<${tag} path="${attrs.path}">`, "Keep it in the database");
+      if (Kind.clock) other(`<${tag}>`, "Let one clock outside call a <wcs-server-webhook>");
+    }
+    if (markup.unsaved.length) other(`unsaved="${markup.unsaved}"`, "Keep it in the database");
+  }
   for (const p of markup.parts) {
     const { Kind } = p;
     class Trial extends EventTarget {
@@ -113,13 +127,29 @@ function partsOf(index: string): { head: string; body: string; tail: string } {
   return { head: index.slice(0, startTag.endOffset), body: index.slice(startTag.endOffset, endTag.startOffset), tail: index.slice(endTag.startOffset) };
 }
 /** The SQL that the tables of server.html still need, file by file (`wcs-app-server sql`). */
-export async function sqlOf(options: AppOptions): Promise<{ path: string; sql: string[] }[]> {
-  const { markup, where } = await read(options);
-  return markup.parts.flatMap((p) => (p.Kind.sql ? [{ path: p.attrs.path!, sql: p.Kind.sql(p.attrs, where(p)) }] : []));
+export async function sqlOf(options: AppOptions): Promise<{ at: string; sql: string[] }[]> {
+  const links = new Links();
+  try {
+    const { markup, where } = await read(options, links),
+      all: { at: string; sql: string[] }[] = [];
+    for (const p of markup.parts) if (p.Kind.sql) all.push({ at: p.attrs.path ?? p.attrs["url-env"]!, sql: await p.Kind.sql(p.attrs, where(p)) });
+    return all;
+  } finally {
+    await links.end();
+  }
 }
 
 export async function createApp(options: AppOptions): Promise<App> {
-  const { markup, state, access, routes, head, body, tail, alone, where } = await read(options),
+  const links = new Links();
+  try {
+    return await made(options, links);
+  } catch (e) {
+    await links.end();
+    throw e;
+  }
+}
+async function made(options: AppOptions, links: Links): Promise<App> {
+  const { markup, state, access, routes, head, body, tail, alone, where } = await read(options, links),
     { parts, addresses, signIn } = markup,
     { origins, file, recheck } = options,
     names = new Set(origins.map((o) => new URL(o).host)),
@@ -132,7 +162,7 @@ export async function createApp(options: AppOptions): Promise<App> {
     const at = new URL(signIn, "http://localhost").pathname;
     if (at === "/" || (!Object.hasOwn(routes, at) && !file(at, new Request("http://localhost")))) throw new Error(`server.html: sign-in="${signIn}": there is no such page in public/, nor in routes of access.js`);
   } else if (signIn !== undefined && !/^https?:/.test(signIn)) throw new Error(`server.html: sign-in="${signIn}" is an address, like /sign-in.html`);
-  for (const p of parts) p.Kind.start?.(p.attrs, where(p));
+  for (const p of parts) await p.Kind.start?.(p.attrs, where(p));
 
   const first = (path: string): unknown => path.split(".").reduce((v: any, k) => v?.[k], state),
     opened = new Map<string | null, Open>();
@@ -151,6 +181,7 @@ export async function createApp(options: AppOptions): Promise<App> {
         const here: Here = { ...where(part), room, routes: own, allowed: fromHere, hub, bound: part.bound, first, timer: (key, fire) => void clocks.push([key, fire]) };
         all.push({ part, core: new part.Kind(part.attrs, here) });
       }
+      await Promise.all(all.map(({ core }) => core.ready));
       for (const one of all) one.off = hub.bind(one.core, one.part.bound);
       opened.set(room, {
         page: compile(body, { states: { [markup.state]: await hub.current() } }) as Open["page"],
@@ -176,7 +207,7 @@ export async function createApp(options: AppOptions): Promise<App> {
   let ended = false;
   async function round(key: string): Promise<void> {
     const rooms = new Set(opened.keys());
-    if (!alone) for (const p of parts) for (const n of p.Kind.rooms?.(p.attrs, where(p)) ?? []) if (ROOM.test(n)) rooms.add(n);
+    if (!alone) for (const p of parts) for (const n of (await p.Kind.rooms?.(p.attrs, where(p))) ?? []) if (ROOM.test(n)) rooms.add(n);
     for (const room of rooms) {
       if (ended) return;
       try {
@@ -281,6 +312,7 @@ export async function createApp(options: AppOptions): Promise<App> {
       ended = true;
       for (const stop of clocks.values()) stop();
       await sync.end(within);
+      await links.end();
     },
   };
 }

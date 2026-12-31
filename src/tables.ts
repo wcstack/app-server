@@ -1,6 +1,6 @@
 /** What `columns=` and `index=` say, and what a table that is there still lacks of it. */
 import type { DatabaseSync } from "node:sqlite";
-import { NAME } from "./base.js";
+import { type Attrs, NAME, refused, type Where } from "./base.js";
 import type { Field } from "./shape.js";
 
 export interface Column {
@@ -30,11 +30,16 @@ export const indexesOf = (text: string): string[][] =>
     .split(";")
     .filter((x) => x.trim())
     .map((x) => x.split(",").map((n) => n.trim()));
-/** The names go into SQL as they are, so each has to be one. */
-export function named(spec: Spec, no: (why: string) => never): Spec {
+/** The names go into SQL as they are, so each has to be one; and whose the rows are is said. */
+export function named(spec: Spec, { shared }: Attrs, where: Where, no: (why: string) => never): Spec {
+  const { room } = spec;
+  if (where.room !== null && room === undefined && shared === undefined) no("every room would have every row: room-column, or shared");
+  if (room !== undefined && where.room === null) no("room-column: this app has no rooms");
+  if (room !== undefined && shared !== undefined) no("room-column or shared, not both");
   const all = [spec.table, spec.key, ...(spec.room === undefined ? [] : [spec.room]), ...spec.columns.map((c) => c.name), ...spec.indexes.flat()];
   for (const n of all) if (!NAME.test(n ?? "")) no(`"${n}" is not a name`);
   if (!spec.columns.some((c) => c.name === spec.key)) no(`columns= has no "${spec.key}", the key`);
+  if (room !== undefined && spec.columns.some((c) => c.name === room)) no(`"${room}" is the room's: not in columns=`);
   return spec;
 }
 /** What a column gives back as it got it. (Of a type that is not here, nothing is known: what is written is read again anyway.) */
@@ -48,6 +53,14 @@ export function holding({ columns }: Spec, fields: Map<string, Field>, no: (why:
     if (kinds.includes("other")) no(`"${name}" is a list or an object: no column holds one`);
     if (holds ? !kinds.some((k) => holds.includes(k)) : kinds.includes("flag")) no(`"${name}" is ${c.type}, and access.shape says ${kinds.join(" or ")}${kinds.includes("flag") ? ": boolean" : ""}`);
   }
+}
+/** Whether a database keeps it as it is: a NUL ends a text, half a character is none. (What a page sends is looked at before; this is for the server's own.) */
+const whole = (v: unknown): boolean => typeof v !== "string" || (!v.includes("\0") && v.isWellFormed());
+/** Throws when the columns cannot have the row. */
+export function fitting(row: any, columns: Column[]): void {
+  if (columns.some((c) => !whole(row[c.name]))) throw refused("constraint");
+  const lost = Object.keys(row).find((k) => row[k] !== undefined && !columns.some((c) => c.name === k));
+  if (lost !== undefined) throw refused("constraint", `a row has "${lost}", and columns= has not`);
 }
 /** (a key is one room's: that another room has the same is neither in its way nor told) */
 export const keysOf = ({ key, room }: Spec): string[] => (room === undefined ? [key] : [key, room]);

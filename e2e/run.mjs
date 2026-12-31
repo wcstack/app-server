@@ -1,12 +1,13 @@
 // The three examples as their users have them: `wcs-app-server`, and a real browser. RUNTIMES=node,bun,deno (node); NODE_BIN, BUN and
-// DENO name the programs; CHROMIUM a browser that is not Playwright's own. Run it after `npm run build`.
+// DENO name the programs; with DATABASE_URL (PostgreSQL) one app runs on several servers, too; CHROMIUM a browser that is not Playwright's own. Run it after `npm run build`.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import pg from "pg";
 import { chromium } from "playwright";
 import { WebSocket } from "ws";
 
@@ -27,9 +28,9 @@ let port = +(process.env.PORT ?? 4300);
 
 /** One example, in a directory of its own, on one runtime. */
 class Server {
-  constructor(runtime, example, env = {}) {
+  constructor(runtime, example, env = {}, name = example) {
     this.runtime = runtime;
-    this.dir = join(base, `${runtime}-${example}`);
+    this.dir = join(base, `${runtime}-${name}`);
     this.port = ++port;
     this.at = `http://localhost:${this.port}`;
     this.env = { ...process.env, PORT: String(this.port), CAGE: "outside", ...env };
@@ -206,6 +207,67 @@ const apps = {
 };
 const only = process.env.APPS?.split(",") ?? Object.keys(apps);
 let failed = 0;
+/** The cart with its two tags on PostgreSQL, on three servers at once: one browser has a page of each. */
+async function many() {
+  const schema = `e2e_${process.pid}`,
+    at = new URL(process.env.DATABASE_URL);
+  at.searchParams.set("options", `-c search_path=${schema}`);
+  const db = new pg.Client(at.href),
+    from = Date.now(),
+    servers = [0, 1, 2].map((i) => new Server(runtimes[i % runtimes.length], "cart", { COUPON: "", DATABASE_URL: at.href }, `cart-${i}`));
+  await db.connect();
+  try {
+    await db.query(`CREATE SCHEMA ${schema}`);
+    for (const { dir } of servers) {
+      const file = join(dir, "server.html"),
+        html = readFileSync(file, "utf8").replace('path="./data/session.db"', 'url-env="DATABASE_URL" table="cart_session"').replaceAll("wcs-server-sqlite", "wcs-server-postgres").replace('path="./data/orders.db"', 'url-env="DATABASE_URL"');
+      writeFileSync(file, html);
+    }
+    // the tables are the user's to make: `start` says what is missing, `sql` prints it
+    const no = servers[0].run("start");
+    assert.notEqual(no.code, 0);
+    assert.match(no.said, /CREATE TABLE "cart_session"/);
+    await db.query(servers[1].run("sql").said);
+    await Promise.all(servers.map((s) => s.start("start")));
+    const context = await browser.newContext(),
+      pages = [];
+    // (one after another: the first answer has the cookie)
+    for (const s of servers) pages.push(await person(s, "/", context));
+    await Promise.all(pages.map((p) => p.live()));
+    const all = (what, selector, n) => until(what, async () => (await Promise.all(pages.map((p) => p.page.locator(selector).count()))).every((c) => c === n));
+    for (const [i, p] of pages.entries()) await p.page.locator("#products button").nth(i % 2).click();
+    await all("what was put in on each server", "#items li", 2);
+    await pages[1].page.click("#order");
+    await all("the order on all", "#orders li", 1);
+    await all("the empty cart", "#items li", 0);
+    // the database drops every connection
+    await db.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'wcstack'");
+    await pages[2].page.locator("#products button").first().click();
+    await until("a change after that", async () => {
+      if (await pages[2].page.locator("#items li").count()) return true;
+      await pages[2].page.locator("#products button").first().click();
+      await nap(300);
+    });
+    await all("... on all", "#items li", 1);
+    // one server goes, and comes back to what the others did meanwhile
+    assert.equal(await servers[0].stop(), 0);
+    await pages[1].page.click("#order");
+    await until("the second order", async () => (await pages[2].page.locator("#orders li").count()) === 2);
+    await servers[0].start("start");
+    await until("the first page to have it", async () => (await pages[0].page.locator("#orders li").count()) === 2, 20_000);
+    assert.deepEqual(pages.flatMap((p) => p.wrong).filter((w) => !/WebSocket|ERR_CONNECTION/.test(w)), []);
+    assert.deepEqual(await Promise.all(servers.map((s) => s.stop())), [0, 0, 0]);
+    for (const s of servers) assert.doesNotMatch(s.said, /postgres(ql)?:/);
+    console.log(`ok   ${servers.map((s) => s.runtime)} on one database ${Date.now() - from} ms`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL several servers: ${e.stack}\n${servers.map((s) => s.said ?? "").join("---\n")}`);
+    await Promise.all(servers.map((s) => s.stop()));
+  } finally {
+    await db.query(`DROP SCHEMA ${schema} CASCADE`);
+    await db.end();
+  }
+}
 const one = async (runtime, name) => {
   const server = new Server(runtime, name, { TODO_HOOK_TOKEN: "T0KEN", COUPON: "S3CRET-COUPON" }),
     from = Date.now();
@@ -226,7 +288,7 @@ const one = async (runtime, name) => {
   }
 };
 try {
-  await Promise.all(runtimes.flatMap((r) => only.map((n) => one(r, n))));
+  await Promise.all([...runtimes.flatMap((r) => only.map((n) => one(r, n))), ...(process.env.DATABASE_URL ? [many()] : [])]);
 } finally {
   await browser.close();
   rmSync(base, { recursive: true, force: true });
