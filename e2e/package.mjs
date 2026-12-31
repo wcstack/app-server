@@ -1,7 +1,7 @@
 // What npm would have: packed, installed in an empty directory, and there the four files of README.md's "Start", in a real browser.
 import assert from "node:assert/strict";
 import { execSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,9 @@ const root = fileURLToPath(new URL("..", import.meta.url)),
   site = `http://localhost:${PORT}/`,
   run = (cwd, command) => execSync(command, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 
-const { filename } = JSON.parse(run(root, `npm pack --ignore-scripts --json --pack-destination "${dir}"`))[0];
+// (what npm says of it is not the same in each version)
+run(root, `npm pack --ignore-scripts --pack-destination "${dir}"`);
+const [filename] = readdirSync(dir);
 run(dir, "npm init -y");
 run(dir, "npm pkg set type=module");
 run(dir, `npm install --no-audit --no-fund "./${filename}"`);

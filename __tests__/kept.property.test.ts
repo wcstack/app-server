@@ -21,12 +21,12 @@ const holds = (make: Make, ops: readonly string[], runs: number): Promise<void> 
     chance(runs),
   );
 it("表と文章のファイル", LONG, () =>
-  holds(() => Disk.make(), Disk.OPS.flatMap((op) => (op.endsWith("1") ? ["1", "2", "3"].map((id) => op.replace("1", id)) : [op])), 40));
-it("送られたファイル", LONG, () => holds(() => Files2.make(), Files2.OPS, 40));
+  holds(() => Disk.make(), Disk.OPS.flatMap((op) => (op.endsWith("1") ? ["1", "2", "3"].map((id) => op.replace("1", id)) : [op])), 100));
+it("送られたファイル", LONG, () => holds(() => Files2.make(), Files2.OPS, 100));
 it("Cloudflare の部屋", LONG, async () => {
   const end = roomsApp();
   try {
-    await holds(() => Room.make(), Room.OPS, 60);
+    await holds(() => Room.make(), Room.OPS, 200);
   } finally {
     end();
   }

@@ -73,7 +73,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: latest
+          node-version: latest # an alpha of the next one, for half of the year: what breaks there is known early
       - uses: oven-sh/setup-bun@v2
       - uses: denoland/setup-deno@v2
         with:

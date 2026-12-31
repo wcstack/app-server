@@ -20,7 +20,7 @@ export class Copy {
   constructor(readonly page: Page, private readonly deaf = false) {}
   async open(): Promise<void> {
     const n = this.page.got.length;
-    this.state = structuredClone((await this.page.call("open", "page", null)).state);
+    this.state = structuredClone(await this.page.open());
     this.at = n;
   }
   /** 届いた分を当てる。もう一度聞くように言われたら、聞く。 */
