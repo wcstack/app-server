@@ -1,7 +1,6 @@
 /** What somebody sends, read with limits: how much at once, from one person, and how slowly. */
-import type { StateHub } from "@wcstack/state/hub";
 import type { User } from "@wcstack/sync";
-import { type Attrs, amount, empty, say } from "../base.js";
+import { type Attrs, amount, empty, type Here, say } from "../base.js";
 import { asName, extension, isWhat, typeOf } from "./names.js";
 import type { Row } from "./shown.js";
 
@@ -119,10 +118,6 @@ export function sizes(attrs: Attrs, no: (why: string) => never): { max: number; 
 }
 /** Who keeps the files. */
 export interface Keeper {
-  hub: StateHub;
-  /** The path of the list. */
-  list: string;
-  allowed(req: Request): boolean;
   /** Counts it from this moment on: others ask in the same one. False: it is full. */
   begin(row: Row): boolean | Promise<boolean>;
   put(row: Row, body: Uint8Array): Promise<void>;
@@ -130,10 +125,10 @@ export interface Keeper {
   end(rows: Row[]): void | Promise<void>;
 }
 /** The files of a form: looked at, kept, and then added to the list as `user`. */
-export async function takeIn(req: Request, user: User, o: Limits, k: Keeper): Promise<Response> {
+export async function takeIn(req: Request, user: User, o: Limits, k: Keeper, { hub, allowed, bound }: Here): Promise<Response> {
   if (req.method !== "POST") return empty(405);
   // (another site's page sends this person's cookie too)
-  if (!k.allowed(req)) {
+  if (!allowed(req)) {
     if (+(req.headers.get("content-length") ?? 0) <= HOLD) await drain(req);
     return say(403, "another site");
   }
@@ -157,11 +152,11 @@ export async function takeIn(req: Request, user: User, o: Limits, k: Keeper): Pr
         rows.push(row);
         await k.put(row, new Uint8Array(await f.arrayBuffer()));
       }
-      const r = (await k.hub.add(user, k.list, rows)) as { ok: boolean; reason: string };
+      const r = (await hub.add(user, bound.files!, rows)) as { ok: boolean; reason: string };
       if (!r.ok) return say(r.reason.startsWith("not saved") ? 503 : 403, r.reason);
       return say(201, rows.map((x) => x.id).join("\n"));
-    } catch (e: any) {
-      console.error(e.message);
+    } catch (e) {
+      console.error(e);
       return say(503, "unavailable");
     } finally {
       // what to answer is known once nothing of what was refused is left

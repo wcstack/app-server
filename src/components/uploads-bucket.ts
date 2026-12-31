@@ -1,4 +1,4 @@
-import type { RowChanges, StateHub } from "@wcstack/state/hub";
+import type { RowChanges } from "@wcstack/state/hub";
 import type { User } from "@wcstack/sync";
 import { type Attrs, amount, type Here, NAME, refused, stale, type Where } from "../base.js";
 import type { Field } from "../shape.js";
@@ -6,10 +6,10 @@ import { settle } from "../tables.js";
 import { type Bucket, bucketOf } from "./buckets.js";
 import { type Keeper, type Limits, sizes, takeIn } from "./intake.js";
 import { Ledger } from "./ledger.js";
-import { columnsAt, type Link } from "./links.js";
-import { accepted, asName, extension, typeOf } from "./names.js";
+import type { Link } from "./links.js";
+import { accepted, typeOf } from "./names.js";
 import { Postgres } from "./postgres.js";
-import { type Found, type Row, Shown } from "./shown.js";
+import { type Found, onlyNamed, type Row, Shown } from "./shown.js";
 
 interface Options extends Limits {
   link: Link;
@@ -19,6 +19,14 @@ interface Options extends Limits {
   inner: Attrs;
   where: Where;
   no(why: string): never;
+}
+/** Those of each app: all rooms share one, and with it the token it has. */
+const buckets = new WeakMap<Link, Map<string, Bucket>>();
+function shared(link: Link, name: string | undefined, no: (why: string) => never): Bucket {
+  const all = buckets.get(link) ?? new Map<string, Bucket>(),
+    b = all.get(name!) ?? bucketOf(name, no);
+  buckets.set(link, all.set(name!, b));
+  return b;
 }
 const field = (maybe: boolean, ...kinds: string[]): Field => ({ kinds, maybe });
 /** (the type is what the name says) */
@@ -40,8 +48,8 @@ export class BucketUploads extends Shown implements Keeper {
     // (with what is added to it, it is still one that PostgreSQL does not cut off)
     if (!NAME.test(table) || table.length > 50) no("table= is a name of 50 letters at most");
     // (a column has one type; what has the owner in access.shape may be either)
-    const owner = where.fields.get("owner")?.kinds ?? ["text"];
-    if (owner.length > 1) no("owner is t.text(…) or t.integer() in access.shape: a column holds one of them");
+    const owner = where.fields.get("owner")?.kinds ?? [];
+    if (owner.length !== 1) no("owner is t.text(…) or t.integer() in access.shape: a column holds one of them");
     const inner: Attrs = {
       "url-env": attrs["url-env"],
       table,
@@ -52,13 +60,14 @@ export class BucketUploads extends Shown implements Keeper {
       ...where,
       fields: new Map([["id", field(false, "text")], ["name", field(false, "text")], ["size", field(false, "integer")], ["at", field(false, "integer")], ["owner", field(true, owner[0]!)]]),
     };
+    const { link } = Postgres.check(inner, own);
     return {
       accept: accepted(attrs.accept, no),
       count: amount(count, 1000, no, "max-files"),
       ...sizes(attrs, no),
-      link: Postgres.check(inner, own).link,
+      link,
       table,
-      bucket: bucketOf(attrs["bucket-env"], no),
+      bucket: shared(link, attrs["bucket-env"], no),
       inner,
       where: own,
       no,
@@ -67,9 +76,13 @@ export class BucketUploads extends Shown implements Keeper {
   static async sql(attrs: Attrs, where: Where): Promise<string[]> {
     const { link, table, bucket, inner, where: own, no } = BucketUploads.check(attrs, where),
       ledger = await new Ledger(link, table, bucket).sql(no),
-      has = await columnsAt(link, table);
-    // (without it, the content of a file in the list could be cleared away)
-    if (has.length && !has.some((h) => h.name === "id" && h.rules.includes("f"))) no(`"id" has to refer to the other table: ALTER TABLE "${table}" ADD FOREIGN KEY (id) REFERENCES "${table}_content" (id)`);
+      [{ there, refers }] = (await link.query(
+        `SELECT to_regclass($1) IS NOT NULL AS there, EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = to_regclass($1) AND confrelid = to_regclass($2) AND confupdtype IN ('a', 'r')
+          AND conkey = ARRAY(SELECT attnum FROM pg_attribute WHERE attrelid = conrelid AND attname = 'id') AND confkey = ARRAY(SELECT attnum FROM pg_attribute WHERE attrelid = confrelid AND attname = 'id')) AS refers`,
+        [`"${table}"`, `"${table}_content"`],
+      )) as [any];
+    // (without it, or if it followed a change of the id, the content of a file in the list could be cleared away)
+    if (there && !refers) no(`"id" has to refer to the other table, and not to follow it (ON UPDATE CASCADE): ALTER TABLE "${table}" ADD FOREIGN KEY (id) REFERENCES "${table}_content" (id)`);
     return [...ledger, ...(await Postgres.sql(inner, own))];
   }
   static async start(attrs: Attrs, where: Where): Promise<void> {
@@ -85,9 +98,6 @@ export class BucketUploads extends Shown implements Keeper {
     return Postgres.rooms(inner, own);
   }
 
-  readonly hub: StateHub;
-  readonly list: string;
-  readonly allowed: Here["allowed"];
   readonly ready: Promise<void>;
   private readonly o: Options;
   private readonly room: string | null;
@@ -97,15 +107,15 @@ export class BucketUploads extends Shown implements Keeper {
   private readonly coming = new Map<string, Row>();
   /** Taken off the list by the last change, which may be taken back. */
   private readonly gone = new Map<string, Row>();
-  constructor(attrs: Attrs, where: Here) {
+  constructor(
+    attrs: Attrs,
+    private readonly where: Here,
+  ) {
     super();
     this.o = BucketUploads.check(attrs, where);
-    this.hub = where.hub;
-    this.list = where.bound.files!;
-    this.allowed = where.allowed;
     this.room = where.room;
     this.ledger = new Ledger(this.o.link, this.o.table, this.o.bucket);
-    this.rows = new Postgres(this.o.inner, { ...where, ...this.o.where, room: where.room, bound: { rows: this.list } });
+    this.rows = new Postgres(this.o.inner, { ...where, ...this.o.where, room: where.room, bound: { rows: where.bound.files! } });
     this.rows.addEventListener("wcs-server:rows", () => {
       this.look();
       this.tell("files", this.files);
@@ -136,7 +146,7 @@ export class BucketUploads extends Shown implements Keeper {
     };
   }
   protected take(req: Request, user: User): Promise<Response> {
-    return takeIn(req, user, this.o, this);
+    return takeIn(req, user, this.o, this, this.where);
   }
   async begin(row: Row): Promise<boolean> {
     if (!(await this.ledger.begin(this.room, row.id, row.size, this.o.count, this.o.total))) return false;
@@ -149,7 +159,7 @@ export class BucketUploads extends Shown implements Keeper {
   async end(rows: Row[]): Promise<void> {
     for (const { id } of rows) this.coming.delete(id);
     // (should its row come after all, the foreign key refuses it once it is cleared away)
-    await this.ledger.leaving(rows.map((r) => r.id).filter((id) => !this.all.has(id) && !this.gone.has(id)), true).catch((e) => console.error(e.message));
+    await this.ledger.leaving(rows.map((r) => r.id).filter((id) => !this.all.has(id) && !this.gone.has(id))).catch((e) => console.error(e.message));
   }
   /** `undo`: the change was not saved elsewhere, so what it did to the files is taken back. */
   async save({ put, del }: RowChanges, undo: boolean): Promise<void> {
@@ -160,8 +170,7 @@ export class BucketUploads extends Shown implements Keeper {
         const mine = this.all.get(row.id),
           from: any = mine ?? this.coming.get(row.id) ?? (undo ? this.gone.get(row.id) : undefined);
         if (!from) throw was ? stale() : refused("no file");
-        if (Object.keys(row).some((k) => k !== "name" && row[k] !== from[k])) throw refused("read-only");
-        if (asName(row.name) !== row.name || extension(row.name) !== extension(from.name)) throw refused("name");
+        onlyNamed(row, from);
         if (!mine) fresh.push(row.id);
         return { row: kept({ ...from, name: row.name }), was: was && kept({ ...from, name: was.name }) };
       }),
@@ -175,7 +184,8 @@ export class BucketUploads extends Shown implements Keeper {
       await this.rows.save({ put: changed, del: lost.map((r) => ({ key: r.id, was: kept(r) })) });
     } catch (e: any) {
       this.look();
-      await this.ledger.staying(ids).catch((x) => console.error(x.message));
+      // (unless another server has removed them)
+      await this.ledger.staying(ids.filter((id) => this.all.has(id))).catch((x) => console.error(x.message));
       throw e.stale || e.reason ? e : refused("unavailable", e.message);
     }
     for (const r of lost) this.gone.set(r.id, r);

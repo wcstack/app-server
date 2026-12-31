@@ -154,9 +154,9 @@ For an app on several servers the list goes into PostgreSQL, and the content int
 
 - Keep the bucket private. Everything goes through the server, which looks each time whether the reader may enter the room.
 - At the start a small object is written, read and removed. If that fails, the server does not start.
-- `owner` in `access.shape` is `t.text(…)` or `t.integer()`: a column holds one of them.
-- There are two tables: the list, and `<table>_content`, where each object is written down before it is sent. A server may stop at any moment: what it leaves in the bucket is found and removed. So is the content of a removed file, about ten minutes later.
-- `max-files` and `max-total` hold for all servers together.
+- `owner` has to be in `access.shape`, as `t.text(…)` or `t.integer()`: a column holds one of them.
+- There are two tables: the list, and `<table>_content`, where each object is written down before it is sent. A server may stop at any moment: what it leaves in the bucket is found and removed. So is the content of a removed file, about ten minutes later. Where the storage keeps old versions or removed objects (versioning, soft delete), it keeps these too: turn that off, or give it a rule that ends it.
+- `max-files` and `max-total` hold for all servers together. They count what is in the list: a removed file makes room at once, while its content is still in the bucket.
 
 ### `<wcs-server-env>`
 

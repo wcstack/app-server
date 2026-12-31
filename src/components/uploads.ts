@@ -1,14 +1,14 @@
 import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import type { RowChanges, StateHub } from "@wcstack/state/hub";
+import type { RowChanges } from "@wcstack/state/hub";
 import type { User } from "@wcstack/sync";
 import { type Attrs, type Here, refused, stale, type Where } from "../base.js";
 import { perRoom, replaceFile, roomsAt } from "../place.js";
 import { type Keeper, type Limits, sizes, takeIn } from "./intake.js";
 import { Listed, type Listing, listing } from "./listed.js";
 import { asName, extension, ID, typeOf } from "./names.js";
-import type { Row } from "./shown.js";
+import { onlyNamed, type Row } from "./shown.js";
 
 /** A file without its `.json` is one that is still coming, for this long (ms). */
 const LEFT = 3_600_000;
@@ -34,20 +34,17 @@ export class Uploads extends Listed implements Keeper {
   }
 
   declare protected readonly o: Options;
-  readonly hub: StateHub;
-  readonly list: string;
-  readonly allowed: Here["allowed"];
   /** Kept, and not in the list yet. */
   private readonly coming = new Map<string, Row>();
   /** When each `.json` was read. */
   private readonly read = new Map<string, number>();
   /** Taken off the list: the content waits until it is sure that the change was saved. */
   private readonly gone = new Map<string, { row: Row; since: number }>();
-  constructor(attrs: Attrs, where: Here) {
+  constructor(
+    attrs: Attrs,
+    private readonly where: Here,
+  ) {
     super(Uploads.check(attrs, where));
-    this.hub = where.hub;
-    this.list = where.bound.files!;
-    this.allowed = where.allowed;
     // (what a crash left: only names this class makes, and nothing that another process may be about to finish)
     for (const n of this.names())
       if ((/^\.[0-9a-f-]{36}\.json\.\d+\.part$/.test(n) || (ID.test(n) && !existsSync(this.at(`${n}.json`)))) && Date.now() - (lstatSync(this.at(n), { throwIfNoEntry: false })?.mtimeMs ?? 0) > LEFT)
@@ -122,10 +119,9 @@ export class Uploads extends Listed implements Keeper {
         const mine = this.all.get(row.id),
           from: any = mine ?? this.coming.get(row.id) ?? (undo ? this.gone.get(row.id)?.row : undefined);
         if (!from) throw was ? stale() : refused("no file");
-        if (Object.keys(row).some((k) => k !== "name" && row[k] !== from[k])) throw refused("read-only");
+        onlyNamed(row, from);
         if (mine && (was?.name !== mine.name || this.told(row.id)?.name !== mine.name)) throw stale();
         if (mine && row.name === mine.name) continue;
-        if (asName(row.name) !== row.name || extension(row.name) !== extension(from.name)) throw refused("name");
         this.write({ ...from, name: row.name });
         back.push(() => (mine ? this.write(mine) : this.drop(from)));
       }
@@ -142,7 +138,7 @@ export class Uploads extends Listed implements Keeper {
     }
   }
   protected take(req: Request, user: User): Promise<Response> {
-    return takeIn(req, user, this.o, this);
+    return takeIn(req, user, this.o, this, this.where);
   }
   begin(row: Row): boolean {
     const here = [...this.all.values(), ...[...this.coming.values()].filter((r) => !this.all.has(r.id))];

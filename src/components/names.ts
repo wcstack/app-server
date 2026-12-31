@@ -24,6 +24,8 @@ export const isWhat = (name: string, start: Uint8Array): boolean => {
   const is = TYPES.get(extension(name))?.[1];
   return !is || is.test(Buffer.from(start.subarray(0, 16)).toString("latin1"));
 };
+/** As it is in an address, with what `encodeURIComponent` leaves out. */
+export const percent = (s: string): string => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 /** The name the server gives a file. */
 export const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** A name as a person may give it: it is shown, and never used as a path. */

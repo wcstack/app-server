@@ -56,9 +56,9 @@ export class Ledger {
     });
     return fits;
   }
-  /** The list is about to lose them, or has not got them. `now`: nobody will ask for them any more. */
-  async leaving(ids: string[], now = false): Promise<void> {
-    if (ids.length) await this.link.query(`UPDATE "${this.name}" SET gone = true, due = ${now ? "now()" : DUE} WHERE id = ANY($1)`, [ids]);
+  /** The list is about to lose them, or has not got them. (Not at once: the bucket may still be busy with one that was given up.) */
+  async leaving(ids: string[]): Promise<void> {
+    if (ids.length) await this.link.query(`UPDATE "${this.name}" SET gone = true, due = ${DUE} WHERE id = ANY($1)`, [ids]);
   }
   /** The list is about to have them, or still has them: they count, and somebody looks later whether it is so. */
   async staying(ids: string[]): Promise<void> {
@@ -78,16 +78,34 @@ export class Ledger {
   private async sweep(): Promise<void> {
     const t = `"${this.name}"`,
       has = `EXISTS (SELECT 1 FROM "${this.table}" AS l WHERE l.id = ${t}.id)`;
+    // (somebody else may remove rows from the list, too)
+    await this.link.query(`UPDATE ${t} SET gone = true, due = ${DUE} WHERE due IS NULL AND NOT ${has}`);
     await this.link.query(`UPDATE ${t} SET gone = false, due = NULL WHERE due <= now() AND ${has}`);
     await this.link.query(`UPDATE ${t} SET id = '${DEAD}' || id, gone = true WHERE due <= now() AND NOT starts_with(id, '${DEAD}') AND NOT ${has}`);
     const dead = await this.link.query(`SELECT id, room FROM ${t} WHERE due <= now() AND starts_with(id, '${DEAD}') ORDER BY due LIMIT 500`);
-    for (let i = 0; i < dead.length; i += 8)
+    let first: unknown;
+    for (let i = 0; i < dead.length; i += 8) {
+      const some = dead.slice(i, i + 8),
+        failed: string[] = [];
       await Promise.all(
-        dead.slice(i, i + 8).map(async ({ id, room }) => {
-          await this.bucket.del(this.key(room || null, id.slice(DEAD.length)));
-          await this.link.query(`DELETE FROM ${t} WHERE id = $1`, [id]);
+        some.map(async ({ id, room }) => {
+          try {
+            await this.clear(room, id, id.slice(DEAD.length));
+          } catch (e) {
+            first ??= e;
+            failed.push(id);
+          }
         }),
       );
+      // (one that the bucket does not let go is not in the way of the others; and a bucket that is away is not asked for each)
+      if (failed.length) await this.link.query(`UPDATE ${t} SET due = ${DUE} WHERE id = ANY($1)`, [failed]);
+      if (failed.length === some.length) break;
+    }
+    if (first) throw first;
+  }
+  private async clear(room: string, id: string, object: string): Promise<void> {
+    await this.bucket.del(this.key(room || null, object));
+    await this.link.query(`DELETE FROM "${this.name}" WHERE id = $1`, [id]);
   }
   /** Removes what is over, now and from time to time. */
   watch(): Promise<void> {
@@ -105,12 +123,21 @@ export class Ledger {
   }
   /** A bucket that is not there, or not ours, is a mistake to see at the start. */
   async attempt(): Promise<void> {
-    const key = this.key("start.try", randomUUID()),
+    const room = "start.try",
+      id = randomUUID(),
       text = "wcstack";
-    await this.bucket.put(key, new TextEncoder().encode(text));
-    const got = await this.bucket.get(key),
-      same = got && (await new Response(got.body).text()) === text;
-    await this.bucket.del(key);
+    let same = false;
+    // (written down as all others: what cannot be removed now is removed later)
+    await this.link.query(`INSERT INTO "${this.name}" (id, room, size, gone, due) VALUES ($1, $2, 0, true, ${DUE})`, [id, room]);
+    try {
+      await this.put(room, id, new TextEncoder().encode(text));
+      const got = await this.get(room, id);
+      same = got !== null && (await new Response(got.body).text()) === text;
+    } catch (e) {
+      await this.clear(room, id, id).catch(() => {});
+      throw e;
+    }
+    await this.clear(room, id, id);
     if (!same) throw new Error("the bucket does not give back what it was given");
   }
 }

@@ -1,7 +1,7 @@
 /** A list of files that those who may enter the room read at `url/<id>`, wherever they are kept. */
 import type { User } from "@wcstack/sync";
-import { Component, declare, empty, say } from "../base.js";
-import { headerType } from "./names.js";
+import { Component, declare, empty, refused, say } from "../base.js";
+import { asName, extension, headerType, percent } from "./names.js";
 
 export interface Row {
   id: string;
@@ -22,6 +22,12 @@ export interface Found {
   body(): BodyInit | null | Promise<BodyInit | null>;
   /** `body` was not asked for. */
   close?(): void;
+}
+
+/** What a page may change of a file: its name, and not what that says it is. */
+export function onlyNamed(row: any, from: any): void {
+  if (Object.keys(row).some((k) => k !== "name" && row[k] !== from[k])) throw refused("read-only");
+  if (asName(row.name) !== row.name || extension(row.name) !== extension(from.name)) throw refused("name");
 }
 
 export abstract class Shown extends Component {
@@ -45,7 +51,6 @@ export abstract class Shown extends Component {
     if (!f) return empty(404);
     // what somebody sent is never a page of this site: no script runs in it, and only a picture is shown in place
     const type = headerType(r.name),
-      name = encodeURIComponent(r.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`),
       headers = {
         "content-type": type,
         "x-content-type-options": "nosniff",
@@ -53,7 +58,7 @@ export abstract class Shown extends Component {
         "cross-origin-resource-policy": "same-origin",
         "cache-control": "private, no-cache",
         etag: f.etag,
-        "content-disposition": `${type.startsWith("image/") && f.sound ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
+        "content-disposition": `${type.startsWith("image/") && f.sound ? "inline" : "attachment"}; filename*=UTF-8''${percent(r.name)}`,
       },
       known = req.headers.get("if-none-match") === f.etag,
       more = { headers: { ...headers, "content-length": String(f.size) } };

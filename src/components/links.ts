@@ -16,7 +16,7 @@ const clean = (env: string, e: any): Error & { code?: string } => {
   return Object.assign(new Error(`${env}: ${code?.startsWith("22") ? `a value does not fit its column (${code})` : e.message || e.errors?.[0]?.message || code}`), { code });
 };
 
-export type Run = (sql: string, args?: unknown[]) => Promise<{ rows: any[] }>;
+type Run = (sql: string, args?: unknown[]) => Promise<{ rows: any[] }>;
 /** Who is told of changes. */
 export interface Member {
   readonly table: string;

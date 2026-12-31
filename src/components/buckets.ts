@@ -4,6 +4,7 @@
  */
 import { createHash, createHmac } from "node:crypto";
 import { NAME } from "../base.js";
+import { percent } from "./names.js";
 
 type No = (why: string) => never;
 export interface Bucket {
@@ -18,11 +19,10 @@ type Call = (method: Method, key: string, body?: Uint8Array) => Promise<{ url: s
 type Method = "GET" | "PUT" | "DELETE";
 
 const env = (name: string): string | undefined => process.env[name] || undefined;
-const part = (s: string): string => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-const pathOf = (key: string): string => key.split("/").map(part).join("/");
+const pathOf = (key: string): string => key.split("/").map(percent).join("/");
 /** What nobody should ever see as a page, even where a bucket was made public by mistake. */
 const PLAIN = "application/octet-stream";
-/** How long an answer may take to begin (ms): what is read may take longer. */
+/** How long an answer may take (ms). The content of a file may take longer, once it has begun. */
 export const patience = { bucket: 20_000, identity: 5000 };
 
 /** A key or a token that ends: another is asked for some minutes before. */
@@ -42,12 +42,13 @@ function renewed<T extends { ends: number }>(ask: () => Promise<T>): () => Promi
     }
   };
 }
-/** (an address may have a secret in it: it is in no message) */
-async function answer(what: string, url: string, init: RequestInit, timeout: number): Promise<Response> {
+/** `text`: null when it is a file, which is not read yet. (An address may have a secret in it: it is in no message.) */
+async function answer(what: string, url: string, init: RequestInit, timeout: number, file = false): Promise<{ r: Response; text: string | null }> {
   const stop = new AbortController(),
     timer = setTimeout(() => stop.abort(), timeout);
   try {
-    return await fetch(url, { ...init, signal: stop.signal, redirect: "error" });
+    const r = await fetch(url, { ...init, signal: stop.signal, redirect: "manual" });
+    return { r, text: file && r.ok ? null : await r.text() };
   } catch (e: any) {
     throw new Error(`${what}: ${stop.signal.aborted ? "no answer" : (e.cause?.code ?? "it cannot be reached")}`);
   } finally {
@@ -55,41 +56,46 @@ async function answer(what: string, url: string, init: RequestInit, timeout: num
   }
 }
 async function identity(what: string, url: string, headers: Record<string, string>): Promise<any> {
-  const r = await answer(what, url, { headers }, patience.identity);
+  const { r, text } = await answer(what, url, { headers }, patience.identity);
   if (!r.ok) throw new Error(`${what}: ${r.status}`);
-  return r.json();
+  try {
+    return JSON.parse(text!);
+  } catch {
+    // (its message has a part of the text, which may be the token)
+    throw new Error(`${what}: not JSON`);
+  }
 }
 /** Asked again when the storage says that it is busy, or nothing at all. */
 function store(kind: string, prefix: string, call: Call): Bucket {
-  const ask = async (method: Method, key: string, body?: Uint8Array, fine?: number): Promise<Response> => {
+  const ask = async (method: Method, key: string, body?: Uint8Array): Promise<Response> => {
     for (let n = 0; ; n++) {
-      let r: Response | undefined, why: unknown;
+      let status = 0,
+        why: unknown;
       try {
-        const how = await call(method, key, body);
-        r = await answer(kind, how.url, { method: how.method ?? method, headers: how.headers, ...(body ? { body: body as BodyInit } : {}) }, patience.bucket);
-        if (r.ok || r.status === fine) return r;
-        const code = /<Code>([\w.]+)<\/Code>/.exec((await r.text()).slice(0, 2000))?.[1];
-        why = new Error(`${kind}: ${method} ${r.status}${code ? ` ${code}` : ""}`);
+        const how = await call(method, key, body),
+          { r, text } = await answer(kind, how.url, { method: how.method ?? method, headers: how.headers, ...(body ? { body: body as BodyInit } : {}) }, patience.bucket, method === "GET");
+        status = r.status;
+        if (r.ok || (status === 404 && !body)) return r;
+        const code = /<Code>([\w.]+)<\/Code>/.exec(text!.slice(0, 2000))?.[1];
+        why = new Error(`${kind}: ${method} ${status}${code ? ` ${code}` : ""}`);
       } catch (e) {
         why = e;
       }
-      if (n === 2 || (r && r.status < 500 && r.status !== 429 && r.status !== 408)) throw why;
+      if (n === 2 || (status && status < 500 && status !== 429 && status !== 408)) throw why;
       await new Promise((ok) => setTimeout(ok, 200 * 3 ** n * (0.5 + Math.random())));
     }
   };
   return {
     prefix,
     async put(key, body) {
-      await (await ask("PUT", key, body)).arrayBuffer();
+      await ask("PUT", key, body);
     },
     async get(key) {
-      const r = await ask("GET", key, undefined, 404);
-      if (r.status !== 404) return { size: +(r.headers.get("content-length") ?? Number.NaN), body: r.body };
-      await r.body?.cancel();
-      return null;
+      const r = await ask("GET", key);
+      return r.ok ? { size: +(r.headers.get("content-length") ?? Number.NaN), body: r.body } : null;
     },
     async del(key) {
-      await (await ask("DELETE", key, undefined, 404)).body?.cancel();
+      await ask("DELETE", key);
     },
   };
 }
@@ -100,9 +106,10 @@ const sign = (key: string | Uint8Array, v: string): Buffer => createHmac("sha256
 function s3(at: URL, prefix: string, no: No): Bucket {
   const bucket = at.hostname,
     region = at.searchParams.get("region") ?? env("AWS_REGION") ?? env("AWS_DEFAULT_REGION") ?? no("region= (or AWS_REGION)"),
-    other = at.searchParams.get("endpoint");
+    given = at.searchParams.get("endpoint"),
+    other = given && secure(given, no);
   // (a name with a dot has no certificate of its own)
-  const base = other ? `${secure(other, no).origin}/${bucket}` : bucket.includes(".") ? `https://s3.${region}.amazonaws.com/${bucket}` : `https://${bucket}.s3.${region}.amazonaws.com`;
+  const base = other ? `${other.origin}${other.pathname.replace(/\/+$/, "")}/${bucket}` : bucket.includes(".") ? `https://s3.${region}.amazonaws.com/${bucket}` : `https://${bucket}.s3.${region}.amazonaws.com`;
   const keys = renewed(async () => {
     const id = env("AWS_ACCESS_KEY_ID"),
       secret = env("AWS_SECRET_ACCESS_KEY");
@@ -139,14 +146,14 @@ function s3(at: URL, prefix: string, no: No): Bucket {
 function gcs(at: URL, prefix: string, no: No): Bucket {
   const host = env("STORAGE_EMULATOR_HOST"),
     base = host ? secure(host.includes("://") ? host : `http://${host}`, no).origin : "https://storage.googleapis.com",
-    bucket = part(at.hostname);
+    bucket = percent(at.hostname);
   const token = renewed(async () => {
     const t = await identity("the service account", `http://${env("GCE_METADATA_HOST") ?? "metadata.google.internal"}/computeMetadata/v1/instance/service-accounts/default/token`, { "metadata-flavor": "Google" });
     return { is: t.access_token as string, ends: Date.now() + t.expires_in * 1000 };
   });
   return store("Cloud Storage", prefix, async (method, key, body) => ({
     ...(body ? { method: "POST" } : {}),
-    url: body ? `${base}/upload/storage/v1/b/${bucket}/o?uploadType=media&name=${part(key)}` : `${base}/storage/v1/b/${bucket}/o/${part(key)}${method === "GET" ? "?alt=media" : ""}`,
+    url: body ? `${base}/upload/storage/v1/b/${bucket}/o?uploadType=media&name=${percent(key)}` : `${base}/storage/v1/b/${bucket}/o/${percent(key)}${method === "GET" ? "?alt=media" : ""}`,
     headers: { authorization: `Bearer ${(await token()).is}`, ...(body ? { "content-type": PLAIN } : {}) },
   }));
 }
@@ -165,7 +172,7 @@ function azure(container: string, sas: string, prefix: string): Bucket {
   });
   return store("Blob Storage", prefix, async (_method, key, body) => ({
     url: `${container}/${pathOf(key)}${sas}`,
-    headers: { "x-ms-version": "2023-11-03", ...(sas ? {} : { authorization: `Bearer ${(await token()).is}` }), ...(body ? { "x-ms-blob-type": "BlockBlob", "content-type": PLAIN } : {}) },
+    headers: { "x-ms-version": "2023-11-03", "x-ms-date": new Date().toUTCString(), ...(sas ? {} : { authorization: `Bearer ${(await token()).is}` }), ...(body ? { "x-ms-blob-type": "BlockBlob", "content-type": PLAIN } : {}) },
   }));
 }
 

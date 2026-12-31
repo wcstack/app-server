@@ -11,13 +11,16 @@ import { dial, endAll, fails, files, type Files, get, ORIGIN, type Page, quiet, 
 class Cloud {
   readonly objects = new Map<string, Buffer>();
   readonly asked: { method: string; url: string; headers: http.IncomingHttpHeaders }[] = [];
-  trouble: ((method: string, url: string) => number | "cut" | "silent" | "short" | undefined) | null = null;
+  trouble: ((method: string, url: string) => number | "cut" | "silent" | "short" | "late" | "stuck" | undefined) | null = null;
   tokens = 0;
+  /** 身分証の代わりに返すもの。"{" は、そこで止まる。 */
+  strange = "";
   expires = 3600;
   private readonly server = http.createServer(async (req, res) => {
     const all: Buffer[] = [],
       { method = "", url = "", headers } = req;
     for await (const c of req) all.push(c as Buffer);
+    if (this.strange && (headers["metadata-flavor"] || headers["x-identity-header"] || url === "/role")) return void (this.strange === "{" ? res.write("{") : res.end(this.strange));
     if (headers["metadata-flavor"]) return void res.end(JSON.stringify({ access_token: `g${++this.tokens}`, expires_in: this.expires }));
     if (headers["x-identity-header"]) return void res.end(JSON.stringify({ access_token: `a${++this.tokens}`, expires_on: String(Math.floor(Date.now() / 1000) + this.expires) }));
     if (url === "/role") return void res.end(JSON.stringify({ AccessKeyId: `role${++this.tokens}`, SecretAccessKey: "s", Token: "t", Expiration: new Date(Date.now() + this.expires * 1000) }));
@@ -25,6 +28,8 @@ class Cloud {
     const t = this.trouble?.(method, url);
     if (t === "cut") return void req.socket.destroy();
     if (t === "silent") return;
+    if (t === "stuck") return void res.writeHead(400).write("<Error>");
+    if (t === "late") await new Promise((ok) => setTimeout(ok, 300));
     if (typeof t === "number") return void res.writeHead(t).end("<Error><Code>SlowDown</Code></Error>");
     const at = new URL(url, "http://x"),
       key = decodeURIComponent(at.searchParams.get("name") ?? at.pathname.replace(/^\/(storage\/v1\/b\/bucket\/o|account\/bucket|bucket)\//, ""));
@@ -47,6 +52,7 @@ class Cloud {
     this.objects.clear();
     this.asked.length = this.tokens = 0;
     this.trouble = null;
+    this.strange = "";
     this.expires = 3600;
   }
 }
@@ -132,6 +138,26 @@ describe("バケット", () => {
     vi.spyOn(patience, "bucket", "get").mockReturnValue(30);
     cloud.trouble = () => "silent";
     expect(await fails(() => b.get("a"))).toBe("S3: no answer");
+    // (始まって、終わらない答え)
+    cloud.trouble = () => "stuck";
+    expect(await fails(() => b.put("a", bytes("x")))).toBe("S3: no answer");
+    // (よその場所へ行けと言われても行かない。何と言われたかは分かる)
+    cloud.trouble = () => 301;
+    cloud.asked.length = 0;
+    expect(await fails(() => b.get("a"))).toBe("S3: GET 301 SlowDown");
+    expect(cloud.asked).toHaveLength(1);
+  });
+  it("身分証の答えが途中で止まっても、JSON でなくても、待ち続けず、中身を言葉に出さない", async () => {
+    vi.stubEnv("GCE_METADATA_HOST", cloud.at.slice(7));
+    vi.stubEnv("STORAGE_EMULATOR_HOST", cloud.at.slice(7));
+    vi.spyOn(patience, "identity", "get").mockReturnValue(50);
+    const b = bucket("gs://bucket");
+    cloud.strange = "{";
+    expect(await fails(() => b.get("a"))).toBe("the service account: no answer");
+    cloud.strange = "SECRET";
+    expect(await fails(() => b.get("a"))).toBe("the service account: not JSON");
+    cloud.strange = "";
+    expect(await b.get("a")).toBe(null);
   });
   it("ECS の役割の鍵は、終わる前に新しくする。身分証が無ければ、そう言う", async () => {
     vi.stubEnv("AWS_ACCESS_KEY_ID", "");
@@ -176,8 +202,8 @@ describe("バケット", () => {
     // (本物の住所)
     keys();
     const to = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(""));
-    for (const address of ["s3://b/p?region=eu-west-1", "s3://b.c?region=eu-west-1", "https://account.blob.core.windows.net/c/p?sig=S"]) await bucket(address).get("k");
-    expect(to.mock.calls.map(([u]) => u)).toEqual(["https://b.s3.eu-west-1.amazonaws.com/k", "https://s3.eu-west-1.amazonaws.com/b.c/k", "https://account.blob.core.windows.net/c/k?sig=S"]);
+    for (const address of ["s3://b/p?region=eu-west-1", "s3://b.c?region=eu-west-1", "https://account.blob.core.windows.net/c/p?sig=S", "s3://b?region=r&endpoint=https://s3.example/sub/"]) await bucket(address).get("k");
+    expect(to.mock.calls.map(([u]) => u)).toEqual(["https://b.s3.eu-west-1.amazonaws.com/k", "https://s3.eu-west-1.amazonaws.com/b.c/k", "https://account.blob.core.windows.net/c/k?sig=S", "https://s3.example/sub/b/k"]);
   });
 });
 /** 本物と同じに話すプログラムと: `S3_AT` `GCS_AT` `AZURE_AT`(その場所。README の「開発」)。 */
@@ -315,6 +341,67 @@ describe.skipIf(!URL_)("<wcs-server-uploads bucket-env>", () => {
     await later(dir);
     expect([await ledger(), cloud.objects.size]).toEqual([[], 0]);
   });
+  it("バケットが消させないものがあっても、ほかは消える", async () => {
+    await ready();
+    const dir = app();
+    await start(dir);
+    quiet();
+    for (let i = 10; i < 30; i++) {
+      await q(`INSERT INTO file_content VALUES ('${i}', 'red', 1, true, now() - interval '${60 - i} seconds')`);
+      cloud.objects.set(`app/file/red/${i}`, Buffer.from("x"));
+    }
+    cloud.trouble = (method, url) => (method === "DELETE" && /\/1[0-7]$/.test(url) ? 403 : undefined);
+    await start(dir);
+    await start(dir);
+    expect([...cloud.objects.keys()].map((k) => k.slice(-2)).sort()).toEqual(["10", "11", "12", "13", "14", "15", "16", "17"]);
+    expect(await ledger()).toHaveLength(8);
+  });
+  it("ほかの道具が一覧から消した行の中身も消え、数に入らなくなる", async () => {
+    await ready();
+    const dir = app(),
+      one = await start(dir);
+    expect((await send(one, "ann", { "a.txt": "a", "b.txt": "b", "c.txt": "c" })).status).toBe(201);
+    await q("DELETE FROM file");
+    await later(dir);
+    expect(await ledger()).toEqual(Array.from({ length: 3 }, () => ({ gone: true, settled: false })));
+    expect((await send(one, "ann", { "d.txt": "d" })).status).toBe(201);
+    await later(dir);
+    expect(cloud.objects.size).toBe(1);
+  });
+  it("待つのをやめた後でバケットに届いたものも、消える", async () => {
+    await ready();
+    const dir = app(),
+      one = await start(dir);
+    quiet();
+    vi.spyOn(patience, "bucket", "get").mockReturnValue(50);
+    cloud.trouble = (method) => (method === "PUT" ? "late" : undefined);
+    expect((await send(one, "ann", { "a.txt": "a" })).status).toBe(503);
+    cloud.trouble = null;
+    vi.spyOn(patience, "bucket", "get").mockReturnValue(5000);
+    // (まだ届いていないうちに別のサーバーが始まっても、忘れない)
+    await start(dir);
+    // (頼み直した分も、すべて届くまで)
+    await new Promise((ok) => setTimeout(ok, 400));
+    expect(cloud.objects.size).toBe(1);
+    await later(dir);
+    expect([await ledger(), cloud.objects.size]).toEqual([[], 0]);
+  });
+  it("二台で同時に消しても、数に残らない。どの部屋も、一つの身分証を使う", async () => {
+    await ready();
+    vi.stubEnv("BUCKET", "gs://bucket/app");
+    vi.stubEnv("STORAGE_EMULATOR_HOST", cloud.at.slice(7));
+    vi.stubEnv("GCE_METADATA_HOST", cloud.at.slice(7));
+    const dir = app(),
+      [one, two] = [await start(dir), await start(dir)],
+      [a, b] = [await enter(one), await enter(two, "bob")];
+    quiet();
+    const { text: id } = await send(one, "ann", { "a.txt": "a" });
+    expect(await until(async () => (await b.list()).length === 1)).toBe(true);
+    await Promise.all([a.page.remove("files", id), b.page.remove("files", id)]);
+    expect(await ledger()).toEqual([{ gone: true, settled: false }]);
+    for (const room of ["r1", "r2", "r3"]) expect((await send(one, "ann", { "a.txt": "a" }, room)).status).toBe(201);
+    expect(cloud.tokens).toBe(2);
+  });
   it("数と合計は、何台で同時に受け取っても超えない。一覧にあるものは、片付けない", async () => {
     await ready();
     const dir = app(),
@@ -369,19 +456,31 @@ describe.skipIf(!URL_)("<wcs-server-uploads bucket-env>", () => {
     expect(await why(' url-env="TEST_DB"', "")).toMatch(/url-env= is the name of a variable/);
     expect(await why('"BUCKET"', '"NO_BUCKET"')).toMatch(/NO_BUCKET: the environment has none/);
     expect(await why('"1000"', '"99999999"')).toMatch(/max is \d+ at most/);
-    expect(await why("", "", { "access.js": ACCESS.replace("t.maybe(t.text(64))", "t.maybe(t.id())") })).toMatch(/a column holds one of them/);
+    for (const [from, to] of [["t.maybe(t.text(64))", "t.maybe(t.id())"], [", owner: t.maybe(t.text(64))", ""]] as const) expect(await why("", "", { "access.js": ACCESS.replace(from, to) })).toMatch(/a column holds one of them/);
     const dir = app();
     const said = await fails(() => start(dir, { develop: false }));
     expect(said).toMatch(/Nothing was changed[^]*CREATE TABLE "file_content"[^]*CREATE TABLE "file" /);
     expect(await q("SELECT to_regclass('file') AS t")).toEqual([{ t: null }]);
     cloud.trouble = () => 403;
     expect(await fails(() => start(dir))).toMatch(/table="file">: S3: PUT 403/);
+    // (読めないバケットに、試したものを残さない)
+    await q("DELETE FROM file_content");
+    cloud.trouble = (method) => (method === "GET" ? 403 : undefined);
+    expect(await fails(() => start(dir))).toMatch(/table="file">: S3: GET 403/);
+    expect([cloud.objects.size, await ledger()]).toEqual([0, []]);
     cloud.trouble = (method) => (method === "GET" ? "short" : undefined);
     expect(await fails(() => start(dir))).toMatch(/does not give back what it was given/);
     cloud.trouble = null;
     await start(dir, { develop: false });
     await q("ALTER TABLE file DROP CONSTRAINT file_id_fkey");
-    expect(await fails(() => start(dir))).toMatch(/ADD FOREIGN KEY \(id\) REFERENCES "file_content"/);
+    await q("CREATE TABLE other (id text primary key)");
+    for (const key of ["", "REFERENCES other (id)", "REFERENCES file_content (id) ON UPDATE CASCADE"]) {
+      if (key) await q(`ALTER TABLE file ADD CONSTRAINT k FOREIGN KEY (id) ${key}`);
+      expect(await fails(() => start(dir))).toMatch(/ADD FOREIGN KEY \(id\) REFERENCES "file_content"/);
+      if (key) await q("ALTER TABLE file DROP CONSTRAINT k");
+    }
+    await q("ALTER TABLE file ADD FOREIGN KEY (id) REFERENCES file_content (id)");
+    await start(dir, { develop: false });
   });
   it("数字の id の人が送ったファイルも、その人のもの", async () => {
     await ready();
