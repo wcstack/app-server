@@ -5,6 +5,9 @@ export default defineConfig({
   resolve: { alias: { "cloudflare:workers": new URL("./__tests__/workers.ts", import.meta.url).pathname } },
   test: {
     include: ["__tests__/**/*.test.ts"],
+    // (each app has files of its own that are written through to the disk: on a Windows runner that takes five times as long at times.
+    // This only ends a test that hangs)
+    testTimeout: 20_000,
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
