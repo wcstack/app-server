@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Shop</title>
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+  <wcs-state src="./state.js" enable-ssr></wcs-state>
+  <h1>Shop</h1>
+  <p>Connection: <output id="sync" data-wcs="textContent: sync.state"></output></p>
+  <ul id="products">
+    <template data-wcs="for: products">
+      <li><span data-wcs="textContent: .name"></span> <span data-wcs="textContent: .price"></span> yen <button data-wcs="onclick: put">Put into the cart</button></li>
+    </template>
+  </ul>
+  <h2>Cart</h2>
+  <ul id="items">
+    <template data-wcs="for: cart.items">
+      <li>
+        <span class="name" data-wcs="textContent: .name"></span>
+        <input class="count" type="number" min="1" max="99" aria-label="How many" data-wcs="valueAsNumber#onchange: .count">
+        <span data-wcs="textContent: .sum"></span> yen <button aria-label="Remove" data-wcs="onclick: drop">×</button>
+      </li>
+    </template>
+  </ul>
+  <p>Total: <b id="total" data-wcs="textContent: total"></b> yen (<span id="discount" data-wcs="textContent: cart.discount"></span>% off) <button id="order" data-wcs="onclick: order">Order</button></p>
+  <p><input id="code" aria-label="Coupon" data-wcs="value: code"> <button id="use" data-wcs="onclick: useCoupon">Use the coupon</button></p>
+  <p id="problem" role="alert" data-wcs="textContent: problem"></p>
+  <p id="error" role="alert" data-wcs="textContent: sync.error"></p>
+  <h2>Orders</h2>
+  <ul id="orders">
+    <template data-wcs="for: orders"><li><span data-wcs="textContent: .total"></span> yen</li></template>
+  </ul>
+</body>
+</html>

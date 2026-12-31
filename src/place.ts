@@ -1,0 +1,66 @@
+/** Where the paths of server.html lead, and the few ways the disk is written to. */
+import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+
+/** Whether `to` is `from`, or in it. */
+export const inside = (from: string, to: string): boolean => {
+  const way = relative(from, to);
+  return way.split(sep)[0] !== ".." && resolve(from, way) === resolve(to);
+};
+/** Where `path` really is: neither `..` nor a link leads out of the app. What is written to is in data/ only. */
+export function place(path: string | undefined, { dir, data }: { dir: string; data: string }, room: string | null, readonly: boolean, no: (why: string) => never): string {
+  if (!path) return no("path=");
+  if (path.includes("{room}") && room === null) no("this app has no rooms");
+  const asked = resolve(dir, path.replaceAll("{room}", () => room!));
+  if (!inside(resolve(dir), asked)) no("outside the app");
+  // (what is there of the way to it)
+  let up = dirname(asked);
+  while (!existsSync(up)) up = dirname(up);
+  const real = join(realpathSync(up), relative(up, asked));
+  if (!inside(realpathSync(dir), real)) no("outside the app");
+  // (the process may write nowhere else either, where its runtime can be told so)
+  if (!readonly && !inside(existsSync(data) ? realpathSync(data) : data, real)) no("only what is in data/ can be written: put it there, or say readonly");
+  return real;
+}
+/** ... of what each room has one of. */
+export function perRoom(path: string | undefined, where: { dir: string; data: string; room: string | null }, readonly: boolean, no: (why: string) => never): string {
+  if (where.room !== null && !readonly && !path?.includes("{room}")) no("every room would write this: put {room} in the path");
+  return place(path, where, where.room, readonly, no);
+}
+/** The rooms that have something at a `path` with `{room}` in it. */
+export function roomsAt(path: string, dir: string): string[] {
+  const way = path.split("/"),
+    i = way.findIndex((s) => s.includes("{room}"));
+  if (i < 0) return [];
+  const [from, to] = way[i]!.split("{room}") as [string, string],
+    up = resolve(dir, way.slice(0, i).join("/"));
+  return (existsSync(up) ? readdirSync(up) : [])
+    .filter((n) => n.startsWith(from) && n.endsWith(to) && n.length > from.length + to.length)
+    .map((n) => n.slice(from.length, n.length - to.length));
+}
+/** Opens what is there under this very name: a link leads elsewhere. (A restricted Deno follows it before it opens.) */
+export function openHere(file: string, flags: number, mode?: number): number {
+  const fd = openSync(file, flags | constants.O_NOFOLLOW, mode);
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    closeSync(fd);
+    throw Object.assign(new Error(`ELOOP: ${file} is a link`), { code: "ELOOP" });
+  }
+  return fd;
+}
+/** All of `text` or nothing: a new file takes the old one's name. */
+export function replaceFile(file: string, text: string): void {
+  const part = join(dirname(file), `.${basename(file)}.${process.pid}.part`);
+  try {
+    // (O_SYNC: on the disk before it takes the name; `fsync` is not to be had in a restricted process)
+    const fd = openHere(part, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_SYNC, 0o600);
+    try {
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(part, file);
+  } catch (e) {
+    rmSync(part, { force: true });
+    throw e;
+  }
+}

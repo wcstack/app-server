@@ -1,0 +1,22 @@
+/** `/wcs-client.js`: the page's half: `<wcs-state>` with all its add-ons, and the connection to this server. */
+import { bootstrapState, installFeatures } from "@wcstack/state/core";
+import afterRender from "@wcstack/state/features/after-render";
+import delegation from "@wcstack/state/features/delegation";
+import devtools from "@wcstack/state/features/devtools";
+import diagnostics from "@wcstack/state/features/diagnostics";
+import formats from "@wcstack/state/features/formats";
+import forms from "@wcstack/state/features/forms";
+import listKeys from "@wcstack/state/features/list-keys";
+import nativeCommands from "@wcstack/state/features/native-commands";
+import recursion from "@wcstack/state/features/recursion";
+import release from "@wcstack/state/features/release";
+import remote from "@wcstack/state/features/remote";
+import scopes from "@wcstack/state/features/scopes";
+import scriptGuard from "@wcstack/state/features/script-guard";
+import ssr from "@wcstack/state/features/ssr";
+import temporal from "@wcstack/state/features/temporal";
+import { installSync } from "@wcstack/sync/client";
+
+installSync();
+installFeatures([formats, diagnostics, temporal, listKeys, scopes, recursion, ssr, devtools, nativeCommands, release, forms, delegation, scriptGuard, afterRender, remote]);
+bootstrapState();

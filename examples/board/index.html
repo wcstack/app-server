@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Board</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+  <wcs-state src="./state.js" enable-ssr></wcs-state>
+  <h1>Board</h1>
+  <form method="post" action="/sign-out"><output id="me" data-wcs="textContent: me"></output> <button>Sign out</button></form>
+  <p>Connection: <output id="sync" data-wcs="textContent: sync.state"></output></p>
+  <p id="error" role="alert" data-wcs="textContent: sync.error"></p>
+  <p id="problem" role="alert" data-wcs="textContent: problem"></p>
+  <p><label>Notice <input id="notice" data-wcs="value#onchange: notice"></label></p>
+
+  <h2>Cards</h2>
+  <p><input id="draft" aria-label="New card" data-wcs="value: draft"> <button id="add" data-wcs="onclick: add">Add</button> <button id="clear" data-wcs="onclick: clear">Clear those done</button></p>
+  <ul id="cards">
+    <template data-wcs="for: cards">
+      <li>
+        <input type="checkbox" aria-label="Done" data-wcs="checked: .done">
+        <input class="title" aria-label="Card" data-wcs="value#onchange: .title; readOnly: .fixed">
+        <span class="owner" data-wcs="textContent: .owner"></span>
+        <button aria-label="Remove" data-wcs="onclick: remove">×</button>
+      </li>
+    </template>
+  </ul>
+
+  <h2>Files</h2>
+  <p><input id="file" type="file" multiple aria-label="Files to send" data-wcs="onchange: send"></p>
+  <ul id="files">
+    <template data-wcs="for: files">
+      <li><a data-wcs="href: .url; textContent: .name"></a> <button aria-label="Remove" data-wcs="onclick: removeFile">×</button></li>
+    </template>
+  </ul>
+</body>
+</html>

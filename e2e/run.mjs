@@ -1,0 +1,204 @@
+// The three examples as their users have them: `wcs-app-server`, and a real browser. RUNTIMES=node,bun,deno (node); NODE_BIN, BUN and
+// DENO name the programs; CHROMIUM a browser that is not Playwright's own. Run it after `npm run build`.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const root = fileURLToPath(new URL("..", import.meta.url)),
+  cli = join(root, "dist/cli.js"),
+  programs = { node: [process.env.NODE_BIN ?? process.execPath], bun: [process.env.BUN ?? "bun"], deno: [process.env.DENO ?? "deno", "run", "-A", "--node-modules-dir=manual"] },
+  runtimes = (process.env.RUNTIMES ?? "node").split(","),
+  base = mkdtempSync(join(tmpdir(), "app-server-e2e-")),
+  nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const until = async (what, f, ms = 10_000) => {
+  for (const end = Date.now() + ms; ; await nap(25)) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`not in time: ${what}`);
+  }
+};
+let port = +(process.env.PORT ?? 4300);
+
+/** One example, in a directory of its own, on one runtime. */
+class Server {
+  constructor(runtime, example, env = {}) {
+    this.runtime = runtime;
+    this.dir = join(base, `${runtime}-${example}`);
+    this.port = ++port;
+    this.at = `http://localhost:${this.port}`;
+    this.env = { ...process.env, PORT: String(this.port), CAGE: "outside", ...env };
+    cpSync(join(root, "examples", example), this.dir, { recursive: true, filter: (f) => !/\/data(\/|$)/.test(f) });
+    symlinkSync(join(root, "node_modules"), join(this.dir, "node_modules"));
+  }
+  args(command) {
+    const [, ...rest] = programs[this.runtime];
+    return [...rest, cli, command, this.dir];
+  }
+  /** What it says, and the code it ends with. */
+  run(command) {
+    try {
+      return { code: 0, said: execFileSync(programs[this.runtime][0], this.args(command), { env: this.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20_000 }) };
+    } catch (e) {
+      return { code: e.status, said: `${e.stdout}${e.stderr}` };
+    }
+  }
+  async start(command) {
+    this.said = "";
+    this.child = spawn(programs[this.runtime][0], this.args(command), { env: this.env, stdio: ["ignore", "pipe", "pipe"] });
+    this.over = new Promise((ok) => this.child.once("exit", ok));
+    for (const s of [this.child.stdout, this.child.stderr]) s.on("data", (d) => (this.said += d));
+    await until(`${this.runtime} ${this.dir} to serve`, async () => {
+      if (this.child.exitCode !== null) throw new Error(this.said);
+      return (await fetch(`${this.at}/wcs-health`).catch(() => null))?.ok;
+    });
+  }
+  async stop() {
+    this.child?.kill("SIGTERM");
+    return this.over;
+  }
+}
+const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+/** A page, as a person has it: what goes wrong in it fails the run. */
+async function person(server, path = "/", context) {
+  context ??= await browser.newContext();
+  const page = await context.newPage(),
+    wrong = [];
+  page.on("pageerror", (e) => wrong.push(e.message));
+  page.on("console", (m) => m.type() === "error" && !m.location().url.endsWith("/favicon.ico") && wrong.push(m.text()));
+  await page.goto(server.at + path);
+  return { page, context, wrong, text: (s) => page.locator(s).allTextContents(), live: () => until(`${path} to be connected`, async () => (await page.locator("#sync").textContent()) === "live") };
+}
+const values = (page, s) => page.locator(s).evaluateAll((all) => all.map((e) => e.value));
+
+const apps = {
+  async todo(server) {
+    // `start` changes no table: it says what is missing, and ends
+    const no = server.run("start");
+    assert.notEqual(no.code, 0);
+    assert.match(no.said, /CREATE TABLE/);
+    await server.start("dev");
+    const a = await person(server),
+      b = await person(server);
+    await a.live();
+    await b.live();
+    await a.page.fill("#draft", "milk");
+    await a.page.click("#add");
+    await until("the other page to have it", async () => (await values(b.page, "input.title"))[0] === "milk");
+    await b.page.locator("li input[type=checkbox]").check();
+    await until("the count", async () => (await a.text("#left"))[0] === "0");
+    // a webhook reaches the open pages
+    const hook = await fetch(`${server.at}/hooks/todo`, { method: "POST", body: '{"title":"from outside"}', headers: { authorization: "Bearer T0KEN" } });
+    assert.equal(hook.status, 204);
+    await until("what came from outside", async () => (await values(a.page, "input.title")).includes("from outside"));
+    // the server goes away and comes back, now with `start`: the pages go on by themselves
+    assert.equal(await server.stop(), 0);
+    await until("to see that it is away", async () => (await a.text("#sync"))[0] !== "live");
+    await a.page.fill("#draft", "while away");
+    await a.page.click("#add");
+    await server.start("start");
+    await until("what was written meanwhile", async () => (await values(b.page, "input.title")).includes("while away"), 20_000);
+    // drawn by the server: without a script it is all there
+    const plain = await person(server, "/", await browser.newContext({ javaScriptEnabled: false }));
+    assert.equal(await plain.page.locator("li").count(), 3);
+    // (the failed attempts to connect are the browser's own to tell)
+    return [a, b].flatMap((p) => p.wrong).filter((w) => !/WebSocket|ERR_CONNECTION/.test(w));
+  },
+  async board(server) {
+    await server.start("dev");
+    const enter = async (name) => {
+      const p = await person(server);
+      assert.match(p.page.url(), /sign-in\.html$/);
+      await p.page.fill("[name=name]", name);
+      await p.page.click("button");
+      await p.live();
+      return p;
+    };
+    const ann = await enter("ann"),
+      bob = await enter("bob"),
+      cho = await enter("cho");
+    await bob.page.fill("#draft", "bob's");
+    await bob.page.click("#add");
+    await until("the card", async () => (await values(ann.page, "input.title"))[0] === "bob's");
+    // what bob may not do is not done, and bob is told why
+    await bob.page.fill("#notice", "from bob");
+    await bob.page.locator("#notice").blur();
+    await until("the reason", async () => /Only an admin/.test((await bob.text("#error"))[0]));
+    await until("the notice to be as it was", async () => (await values(bob.page, "#notice"))[0] === "");
+    await ann.page.fill("#notice", "from ann");
+    await ann.page.locator("#notice").blur();
+    await until("the notice", async () => (await values(bob.page, "#notice"))[0] === "from ann");
+    // a file: sent, listed for both, read, removed
+    await bob.page.setInputFiles("#file", { name: "日本.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+    await until("the file", async () => (await ann.text("#files a"))[0] === "日本.txt");
+    const href = await ann.page.locator("#files a").getAttribute("href"),
+      read = await ann.context.request.get(server.at + href);
+    assert.equal(await read.text(), "hello");
+    assert.equal((await cho.context.request.get(server.at + href.split("?")[0])).status(), 404);
+    await bob.page.setInputFiles("#file", { name: "x.png", mimeType: "image/png", buffer: Buffer.from("not one") });
+    await until("the refusal", async () => (await bob.text("#problem"))[0] === "type");
+    await ann.page.locator("#files button").click();
+    await until("no file", async () => !(await bob.page.locator("#files li").count()));
+    // the other board has nothing of it
+    assert.equal(await cho.page.locator("#cards li").count(), 0);
+    await ann.page.click("form button");
+    await ann.page.waitForURL(/sign-in\.html$/);
+    return [ann, bob, cho].flatMap((p) => p.wrong).filter((w) => !/status of 415/.test(w));
+  },
+  async cart(server) {
+    await server.start("dev");
+    const a = await person(server),
+      b = await person(server);
+    await a.live();
+    await b.live();
+    await a.page.locator("#products button").first().click();
+    await until("the cart", async () => (await a.page.locator("#items li").count()) === 1);
+    const second = await person(server, "/", a.context);
+    await second.live();
+    assert.equal(await second.page.locator("#items li").count(), 1);
+    assert.equal(await b.page.locator("#items li").count(), 0);
+    const total = +(await a.text("#total"))[0];
+    assert.ok(total > 0);
+    await a.page.fill("#code", "WRONG");
+    await a.page.click("#use");
+    await until("the refusal", async () => /no such coupon/.test((await a.text("#problem"))[0]));
+    await a.page.fill("#code", "S3CRET-COUPON");
+    await a.page.click("#use");
+    await until("the discount", async () => (await a.text("#discount"))[0] === "10");
+    assert.ok(!(await a.page.content()).includes("S3CRET-COUPON"));
+    await a.page.click("#order");
+    await until("the order in both pages", async () => (await second.page.locator("#orders li").count()) === 1 && !(await second.page.locator("#items li").count()));
+    await server.stop();
+    await server.start("start");
+    const again = await person(server, "/", a.context);
+    await again.live();
+    assert.equal(await again.page.locator("#orders li").count(), 1);
+    return [a, b, second, again].flatMap((p) => p.wrong).filter((w) => !/WebSocket|ERR_CONNECTION/.test(w));
+  },
+};
+const only = process.env.APPS?.split(",") ?? Object.keys(apps);
+let failed = 0;
+const one = async (runtime, name) => {
+  const server = new Server(runtime, name, { TODO_HOOK_TOKEN: "T0KEN", COUPON: "S3CRET-COUPON" }),
+    from = Date.now();
+  try {
+    assert.deepEqual(await apps[name](server), []);
+    assert.equal(await server.stop(), 0);
+    assert.doesNotMatch(server.said, /Error/);
+    console.log(`ok   ${runtime} ${name} ${Date.now() - from} ms`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${runtime} ${name}: ${e.stack}\n${server.said ?? ""}`);
+    await server.stop();
+  }
+};
+try {
+  await Promise.all(runtimes.flatMap((r) => only.map((n) => one(r, n))));
+} finally {
+  await browser.close();
+  rmSync(base, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);
