@@ -53,9 +53,9 @@
     "node": ">=22.13"
   },
   "dependencies": {
-    "@wcstack/server-lite": "file:.wcstack/server-lite.tgz",
-    "@wcstack/state": "file:.wcstack/state.tgz",
-    "@wcstack/sync": "file:.wcstack/sync.tgz",
+    "@wcstack/server-lite": "^5.5.0",
+    "@wcstack/state": "^5.5.0",
+    "@wcstack/sync": "^5.5.0",
     "parse5": "^8.0.0",
     "pg": "^8.23.1",
     "ws": "^8.18.0"

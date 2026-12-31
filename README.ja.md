@@ -13,7 +13,7 @@
 
 これで、状態の `items` は、表 `todo` そのものになります。どこかのページが `items` を変えると表が変わり、開いているすべてのページに出ます。
 
-> **実験版です。** npmにはまだありません。wcstack 5.5で入る `$remote` と `@wcstack/sync` を使うためです。1.0までは名前が変わることがあります。English: [README.md](README.md)
+> **実験版です。** npmにはまだありません。wcstack 5.5以降が要ります。1.0までは名前が変わることがあります。English: [README.md](README.md)
 
 ## 4つのファイル
 
@@ -32,7 +32,6 @@
 
 ```bash
 git clone https://github.com/wcstack/app-server.git && cd app-server
-node scripts/wcstack.mjs     # 必要なwcstackのパッケージをビルドする(5.5がnpmに出るまで)
 npm ci && npm run build
 TODO_HOOK_TOKEN=secret node dist/cli.js dev examples/todo    # http://localhost:3000/
 ```
@@ -248,4 +247,4 @@ npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # 例を、実際の
 
 `DATABASE_URL=postgres://…` があると、PostgreSQLのテストも動きます。どのテストも自分のスキーマを作り、終わったら消します。`S3_AT`、`GCS_AT`、`AZURE_AT` は、[versitygw](https://github.com/versity/versitygw)、[fake-gcs-server](https://github.com/fsouza/fake-gcs-server)、[Azurite](https://github.com/Azure/Azurite) が待っている場所です。始め方は `.github/workflows/ci.yml` にあります。
 
-土台にするwcstackのコミットは `wcstack.json` にあります。[MIT](LICENSE)
+[MIT](LICENSE)
