@@ -147,16 +147,16 @@ export class Link {
       throw clean(this.env, e);
     }
   }
-  /** All that `write` does, or none of it; then everybody else who has these rows is told. */
-  async together(member: Member, write: (run: Run) => Promise<void>): Promise<void> {
-    const { table, room } = member;
+  /** All that `write` does, or none of it; then everybody else who has these rows is told, when `member` has them. */
+  async together(member: Member | null, write: (run: Run) => Promise<void>): Promise<void> {
+    const { table = "", room = null } = member ?? {};
     let c: pg.PoolClient | undefined,
       sent = false;
     try {
       c = await this.pool.connect();
       await c.query("BEGIN");
       await write((sql, args) => c!.query(sql, args as any[]));
-      await c.query("SELECT pg_notify($1, $2)", [CHANNEL, `${this.id} ${table} ${room ?? ""}`]);
+      if (member) await c.query("SELECT pg_notify($1, $2)", [CHANNEL, `${this.id} ${table} ${room ?? ""}`]);
       sent = true;
       await c.query("COMMIT");
       c.release();
@@ -173,10 +173,10 @@ export class Link {
       // (a value that does not fit, a constraint, a trigger that says no)
       if (/^(2[23]|P0001)/.test(code)) throw refused("constraint", message);
       // (nobody knows whether it was saved: whoever has it here looks)
-      if (sent) this.later(200, () => this.tell(table, room));
+      if (sent && member) this.later(200, () => this.tell(table, room));
       throw refused("unavailable", message);
     }
-    setImmediate(() => this.tell(table, room, member));
+    if (member) setImmediate(() => this.tell(table, room, member));
   }
   /** What `dev` makes. */
   async make(sql: string[]): Promise<void> {
@@ -294,6 +294,15 @@ export const indexesAt = (link: Link, table: string): Promise<{ sure: boolean; w
     FROM pg_index WHERE indrelid = to_regclass($1)`,
     [`"${table}"`],
   );
+/** The SQL of a table that only a tag of ours reads: none when it is there. `columns`: name and type of each, as `format_type` says it. */
+export async function ownTable(link: Link, table: string, columns: string, keys: string[], make: string[], no: (why: string) => never): Promise<string[]> {
+  const [has, indexes] = await Promise.all([columnsAt(link, table), indexesAt(link, table)]);
+  if (!has.length) return make;
+  const is = has.map((h) => `${h.name} ${h.type}`).join(", ");
+  if (is !== columns) no(`the table "${table}" is something else (${is}): give another name`);
+  if (!isKey(keys, has, indexes)) no(`the table "${table}" has no key (${keys.join(", ")}): two servers would each have a row of their own`);
+  return [];
+}
 /** Whether no two rows can have the same in all of `keys`. */
 export const isKey = (keys: string[], has: any[], indexes: { sure: boolean; names: string[] }[]): boolean =>
   keys.every((k) => has.some((h) => h.name === k && h.must && h.exact)) && indexes.some((u) => u.sure && u.names.length === keys.length && keys.every((k) => u.names.includes(k)));

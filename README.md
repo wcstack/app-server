@@ -71,7 +71,7 @@ Each one has `data-wcs`, without filters. A tag, an attribute or a path it does 
 | `<wcs-server-postgres>` | `rows` | `url-env` `table` `columns` `key` (`id`) `index`, `room-column` or `shared` |
 | `<wcs-server-session>` | `value` | `path` `poll`, or `url-env` `table`; `days` (30) `max` |
 | `<wcs-server-file>` | `value` | `path` `type` (`json` / `text`) `readonly` `max` `poll` |
-| `<wcs-server-uploads>` | `files` | `path` `url` `accept` `max` `max-files` `max-total` `poll` |
+| `<wcs-server-uploads>` | `files` | `path` `poll`, or `bucket-env` `url-env` `table`; `url` `accept` `max` `max-files` `max-total` |
 | `<wcs-server-directory>` | `files` | `path` `url` `accept` `max-files` `poll` |
 | `<wcs-server-env>` | `value` | `name` `type` (`text` / `number` / `flag`) `default` `public` |
 | `<wcs-server-schedule>` | `eventToken.fired` | `every` (ms), or `at` (`03:00`, the server's time) |
@@ -137,6 +137,27 @@ The whole value in one file, replaced at once or not at all. `./data/{room}/noti
 
 A file is on the disk under a name the server made. Its content has to begin as its name says. What is sent back never runs as a page of the site, and only pictures are shown in place.
 
+#### Files in a bucket
+
+For an app on several servers the list goes into PostgreSQL, and the content into object storage. The page, `state.js` and `access.js` stay as they are.
+
+```html
+<wcs-server-uploads bucket-env="FILES_BUCKET" url-env="DATABASE_URL" table="file" url="/files" accept=".png,.pdf" data-wcs="files: files"></wcs-server-uploads>
+```
+
+| Storage | What `FILES_BUCKET` is | Who asks |
+|---|---|---|
+| Amazon S3 | `s3://bucket/prefix?region=…` | the role of an ECS task, or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
+| what speaks like S3 (R2, MinIO) | the same with `&endpoint=https://…` | the two variables |
+| Google Cloud Storage | `gs://bucket/prefix` | the service account of Cloud Run |
+| Azure Blob Storage | `https://account.blob.core.windows.net/container/prefix` | the managed identity (`AZURE_CLIENT_ID` says which), or a SAS in the address |
+
+- Keep the bucket private. Everything goes through the server, which looks each time whether the reader may enter the room.
+- At the start a small object is written, read and removed. If that fails, the server does not start.
+- `owner` has to be in `access.shape`, as `t.text(…)` or `t.integer()`: a column holds one of them.
+- There are two tables: the list, and `<table>_content`, where each object is written down before it is sent. A server may stop at any moment: what it leaves in the bucket is found and removed. So is the content of a removed file, about ten minutes later. Where the storage keeps old versions or removed objects (versioning, soft delete), it keeps these too: turn that off, or give it a rule that ends it.
+- `max-files` and `max-total` hold for all servers together. They count what is in the list: a removed file makes room at once, while its content is still in the bucket.
+
 ### `<wcs-server-env>`
 
 The value is for the server's code. Bound to a shared path the server does not start, unless the tag says `public`. A key or a password has no tag: the tag that needs it takes the variable's name (`token-env`).
@@ -179,8 +200,9 @@ The rules above are not the only thing between a browser and the server; the way
 
 ## What it does not do
 
-- One server for each `data/`. Two may overlap while one replaces the other. Uploads need `data/`, so an app with them runs on one server. Buckets and Cloudflare Workers worked in the study this comes from, and are to follow.
-- PostgreSQL has been tried here on one machine, not yet at a cloud.
+- One server for each `data/`. Two may overlap while one replaces the other. Cloudflare Workers worked in the study this comes from, and are to follow.
+- PostgreSQL and buckets have been tried on one machine, the buckets with programs that speak like the three storages. No cloud has been tried yet.
+- A file is read through the server, too: this is not for large videos.
 - A change that touches two tables or files is saved in one after the other. If the second refuses, the first is taken back; if the process is killed between the two, only the first has it.
 - `state.js` is one file: a page could not have what it imports.
 - No accounts and no passwords: `authenticate` asks yours.
@@ -193,6 +215,6 @@ npm run lint && npm run typecheck && npm run test:coverage
 npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # the examples, in a real browser
 ```
 
-With `DATABASE_URL=postgres://…` the tests of PostgreSQL run too, each in a schema of its own that it drops.
+With `DATABASE_URL=postgres://…` the tests of PostgreSQL run too, each in a schema of its own that it drops. `S3_AT`, `GCS_AT` and `AZURE_AT` are where [versitygw](https://github.com/versity/versitygw), [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) and [Azurite](https://github.com/Azure/Azurite) listen; `.github/workflows/ci.yml` starts all of them.
 
 `wcstack.json` names the commit of wcstack it is built on. [MIT](LICENSE)

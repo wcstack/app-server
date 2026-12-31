@@ -1,5 +1,8 @@
 /** What somebody sends, read with limits: how much at once, from one person, and how slowly. */
-import { empty, say } from "../base.js";
+import type { User } from "@wcstack/sync";
+import { type Attrs, amount, empty, type Here, say } from "../base.js";
+import { asName, extension, isWhat, typeOf } from "./names.js";
+import type { Row } from "./shown.js";
 
 /** How many parts a form may have: one of a hundred thousand empty ones is read for a second, and nobody else is served meanwhile. */
 const PARTS = 200;
@@ -11,7 +14,7 @@ const by = new Map<string, number>();
 export const pace = { still: 10_000, least: 4096 };
 
 /** Reads what is sent and throws it away: a sender that is cut off is not told why. */
-export async function drain(req: Request): Promise<void> {
+async function drain(req: Request): Promise<void> {
   try {
     for await (const _ of (req.body ?? []) as AsyncIterable<unknown>);
   } catch {
@@ -99,4 +102,65 @@ async function read(req: Request, length: number, hold: (n: number) => boolean):
     for (let i = body.indexOf(`--${mark}`); i >= 0; i = body.indexOf(`--${mark}`, i + mark.length))
       if (++parts > PARTS + 1) return say(400, `more than ${PARTS} parts`);
   return body;
+}
+
+/** Of one file, and of all of them. */
+export interface Limits {
+  accept: Set<string>;
+  count: number;
+  max: number;
+  total: number;
+}
+export function sizes(attrs: Attrs, no: (why: string) => never): { max: number; total: number } {
+  const max = amount(attrs.max, 10 << 20, no, "max");
+  if (max > HOLD / 2) no(`max is ${HOLD / 2} at most: a file is held in memory while it comes in`);
+  return { max, total: amount(attrs["max-total"], 100 * max, no, "max-total") };
+}
+/** Who keeps the files. */
+export interface Keeper {
+  /** Counts it from this moment on: others ask in the same one. False: it is full. */
+  begin(row: Row): boolean | Promise<boolean>;
+  put(row: Row, body: Uint8Array): Promise<void>;
+  /** All are in the list, or were refused. */
+  end(rows: Row[]): void | Promise<void>;
+}
+/** The files of a form: looked at, kept, and then added to the list as `user`. */
+export async function takeIn(req: Request, user: User, o: Limits, k: Keeper, { hub, allowed, bound }: Here): Promise<Response> {
+  if (req.method !== "POST") return empty(405);
+  // (another site's page sends this person's cookie too)
+  if (!allowed(req)) {
+    if (+(req.headers.get("content-length") ?? 0) <= HOLD) await drain(req);
+    return say(403, "another site");
+  }
+  return filesIn(req, JSON.stringify(user.id), o.max, async (files) => {
+    const rows: Row[] = [],
+      at = Date.now();
+    try {
+      // (all of them are looked at before the first is kept)
+      const sound: [name: string, file: globalThis.File][] = [];
+      for (const f of files) {
+        const name = asName(f.name);
+        if (!name) return say(400, "name");
+        // (nor what is not what it says it is)
+        if (!o.accept.has(extension(name)) || !isWhat(name, new Uint8Array(await f.slice(0, 16).arrayBuffer()))) return say(415, "type");
+        if (f.size > o.max) return say(413, "too large");
+        sound.push([name, f]);
+      }
+      for (const [name, f] of sound) {
+        const row = { id: crypto.randomUUID(), name, type: typeOf(name), size: f.size, at, owner: user.id };
+        if (!(await k.begin(row))) return say(507, "full");
+        rows.push(row);
+        await k.put(row, new Uint8Array(await f.arrayBuffer()));
+      }
+      const r = (await hub.add(user, bound.files!, rows)) as { ok: boolean; reason: string };
+      if (!r.ok) return say(r.reason.startsWith("not saved") ? 503 : 403, r.reason);
+      return say(201, rows.map((x) => x.id).join("\n"));
+    } catch (e) {
+      console.error(e);
+      return say(503, "unavailable");
+    } finally {
+      // what to answer is known once nothing of what was refused is left
+      await k.end(rows);
+    }
+  });
 }

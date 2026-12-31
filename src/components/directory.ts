@@ -2,8 +2,9 @@ import { existsSync, lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type Attrs, empty, type Here, type Where } from "../base.js";
 import { place } from "../place.js";
-import { Listed, type Listing, listing, type Row } from "./listed.js";
+import { Listed, type Listing, listing } from "./listed.js";
 import { asName, extension, typeOf } from "./names.js";
+import type { Row } from "./shown.js";
 
 /**
  * `<wcs-server-directory path url accept max-files poll>`: `files` is the files somebody put there, under their own names. It is only

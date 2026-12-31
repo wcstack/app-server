@@ -1,35 +1,13 @@
-/** `DATABASE_URL=postgres://… npm test`。テストごとに自分のスキーマを作り、終わったら消す。 */
 import { readFileSync } from "node:fs";
 import net from "node:net";
 import pg from "pg";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { App } from "../src/app.js";
 import { Links } from "../src/components/links.js";
 import { printSql } from "../src/open.js";
+import { begin, q, schema, URL_ } from "./database.js";
 import { ACCESS, ALONE, dial, endAll, fails, files, type Files, get, item, nap, type Page, quiet, request, RULES, SQLITE, start, STATE, until } from "./support.js";
 
-const URL_ = process.env.DATABASE_URL;
-let db: pg.Client, schema: string;
-let count = 0;
-const q = async (sql: string, args?: unknown[]): Promise<any[]> => (await db.query(sql, args)).rows;
-const begin = async (): Promise<void> => {
-  schema = `t${process.pid}_${++count}`;
-  const at = new URL(URL_!);
-  at.searchParams.set("options", `-c search_path=${schema}`);
-  process.env.TEST_DB = at.href;
-  db = new pg.Client(at.href);
-  await db.connect();
-  await q(`CREATE SCHEMA ${schema}`);
-};
-afterEach(async () => {
-  await endAll();
-  if (URL_) {
-    await q("ROLLBACK");
-    await q(`DROP SCHEMA ${schema} CASCADE`);
-    await db.end();
-  }
-  vi.restoreAllMocks();
-});
 const PG = SQLITE.replaceAll("wcs-server-sqlite", "wcs-server-postgres").replace('path="./data/app.db"', 'url-env="TEST_DB"'),
   // (title は、どこにも保存しない: 1台だけのアプリ)
   ONE = RULES.replace("src=\"./access.js\"", 'src="./access.js" instances="one"'),
@@ -508,7 +486,7 @@ describe.skipIf(!URL_)("<wcs-server-session url-env>", () => {
     await start(dir, { develop: false });
     expect(await fails(() => start(files({ ...single, "server.html": MANY + SESSION.replace('table="kept"', "") })))).toMatch(/is not a name/);
     await q("CREATE TABLE users (id text)");
-    expect(await fails(() => start(files({ ...single, "server.html": MANY + SESSION.replace("kept", "users") })))).toMatch(/this table is something else \(id text\)/);
+    expect(await fails(() => start(files({ ...single, "server.html": MANY + SESSION.replace("kept", "users") })))).toMatch(/"users" is something else \(id text\)/);
     await q("ALTER TABLE kept DROP CONSTRAINT kept_pkey");
     expect(await fails(() => start(dir))).toMatch(/no key \(id, name\)/);
     expect(await fails(() => start(files({ ...single, "access.js": `export default { authenticate: () => null, room: false, shape: (t) => ({ cart: { n: t.integer(), text: t.text() } }), write: ["cart"] };` })))).toMatch(/this app has no rooms/);

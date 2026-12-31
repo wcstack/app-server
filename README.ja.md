@@ -71,7 +71,7 @@ wcs-app-server sql [dir]     表にまだ要るSQLを表示する
 | `<wcs-server-postgres>` | `rows` | `url-env` `table` `columns` `key`(`id`) `index`、`room-column` か `shared` |
 | `<wcs-server-session>` | `value` | `path` `poll` か、`url-env` `table`。`days`(30) `max` |
 | `<wcs-server-file>` | `value` | `path` `type`(`json` / `text`) `readonly` `max` `poll` |
-| `<wcs-server-uploads>` | `files` | `path` `url` `accept` `max` `max-files` `max-total` `poll` |
+| `<wcs-server-uploads>` | `files` | `path` `poll` か、`bucket-env` `url-env` `table`。`url` `accept` `max` `max-files` `max-total` |
 | `<wcs-server-directory>` | `files` | `path` `url` `accept` `max-files` `poll` |
 | `<wcs-server-env>` | `value` | `name` `type`(`text` / `number` / `flag`) `default` `public` |
 | `<wcs-server-schedule>` | `eventToken.fired` | `every`(ミリ秒)か `at`(`03:00`、サーバーの時刻) |
@@ -137,6 +137,27 @@ CREATE TRIGGER wcs_tell AFTER INSERT OR UPDATE OR DELETE ON orders FOR EACH STAT
 
 ディスクの上では、サーバーが付けた名前になります。中身の始まりが、名前の示す種類と合わなければ受け取りません。渡すときは、このサイトのページとして動くことはなく、その場に表示されるのは画像だけです。
 
+#### ファイルをバケットに置く
+
+何台ものサーバーで動かすアプリでは、一覧をPostgreSQLに、中身をクラウドのストレージに置きます。ページ、`state.js`、`access.js` は変わりません。
+
+```html
+<wcs-server-uploads bucket-env="FILES_BUCKET" url-env="DATABASE_URL" table="file" url="/files" accept=".png,.pdf" data-wcs="files: files"></wcs-server-uploads>
+```
+
+| ストレージ | `FILES_BUCKET` の値 | 頼むときの身分 |
+|---|---|---|
+| Amazon S3 | `s3://バケット/接頭辞?region=…` | ECSのタスクの役割か、`AWS_ACCESS_KEY_ID` と `AWS_SECRET_ACCESS_KEY` |
+| S3と同じに話すもの(R2、MinIO) | 上に `&endpoint=https://…` を足す | 二つの環境変数 |
+| Google Cloud Storage | `gs://バケット/接頭辞` | Cloud Runのサービスアカウント |
+| Azure Blob Storage | `https://アカウント.blob.core.windows.net/コンテナー/接頭辞` | マネージドID(どれかは `AZURE_CLIENT_ID`)か、住所に付けたSAS |
+
+- バケットは非公開のままにします。読み書きはすべてサーバーを通り、部屋に入れる人かどうかを毎回確かめます。
+- 始まるときに小さなものを書き、読み、消してみます。できなければ始まりません。
+- `access.shape` には `owner` を必ず書き、`t.text(…)` か `t.integer()` のどちらかにします。列が持てる型は一つだからです。
+- 表は二つです。一覧の表と、`<table>_content` です。中身は、送る前にここに書き留めます。サーバーがいつ落ちても、バケットに残ったものは見つかり、消されます。一覧から消したファイルの中身も、約10分後に消えます。ストレージ側で古い版や消したものを残す設定(バージョニング、論理的な削除)にしていると、そこには残ります。その設定を切るか、期限で消す規則を付けてください。
+- `max-files` と `max-total` は、すべてのサーバーを合わせた上限です。数えるのは一覧にあるものです。消したファイルの分は、中身がバケットに残っている間も、すぐに空きます。
+
 ### `<wcs-server-env>`
 
 値はサーバーのコードのためのものです。共有パスにつなぐと、`public` と書かないかぎり始まりません。鍵やパスワードのタグはありません。必要とするタグが、環境変数の名前を受け取ります(`token-env`)。
@@ -179,8 +200,9 @@ export default {
 
 ## しないこと
 
-- 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。uploadsは `data/` を使うので、それのあるアプリは一台で動かします。バケットとCloudflare Workersは、もとになった研究では動いていて、これから入れます。
-- PostgreSQLは、一台のマシンの上で試しただけです。クラウドではまだ試していません。
+- 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。Cloudflare Workersは、もとになった研究では動いていて、これから入れます。
+- PostgreSQLとバケットは、一台のマシンの上で試しただけです。バケットは、三つのストレージと同じに話すプログラムで確かめました。クラウドではまだ試していません。
+- ファイルは、読むときもサーバーを通ります。大きな動画には向きません。
 - 二つの表やファイルにまたがる変更は、順に保存します。後のほうが断れば、先のほうも元に戻します。その間にプロセスが強制的に止められると、先のほうにだけ残ります。
 - `state.js` は一つのファイルです。importしたものは、ページに届きません。
 - アカウントとパスワードの仕組みはありません。`authenticate` が、あなたの仕組みに尋ねます。
@@ -193,6 +215,6 @@ npm run lint && npm run typecheck && npm run test:coverage
 npm run build && RUNTIMES=node,bun,deno npm run test:e2e    # 例を、実際のブラウザーで
 ```
 
-`DATABASE_URL=postgres://…` があると、PostgreSQLのテストも動きます。どのテストも自分のスキーマを作り、終わったら消します。
+`DATABASE_URL=postgres://…` があると、PostgreSQLのテストも動きます。どのテストも自分のスキーマを作り、終わったら消します。`S3_AT`、`GCS_AT`、`AZURE_AT` は、[versitygw](https://github.com/versity/versitygw)、[fake-gcs-server](https://github.com/fsouza/fake-gcs-server)、[Azurite](https://github.com/Azure/Azurite) が待っている場所です。始め方は `.github/workflows/ci.yml` にあります。
 
 土台にするwcstackのコミットは `wcstack.json` にあります。[MIT](LICENSE)
