@@ -23,6 +23,9 @@ function read(req) {
 // servers, or Cloudflare, would need a place they all ask.
 const over = new Map();
 
+// (one for each agent: {"<token>":"ann"}. In a real app people make them, and take them back)
+const agents = new Map(Object.entries(JSON.parse(process.env.AGENT_TOKENS ?? "{}")));
+
 const redirect = (location, cookie) =>
   new Response(null, { status: 303, headers: { location, "set-cookie": `session=${cookie}; Path=/; HttpOnly; SameSite=Lax${process.env.ORIGINS?.includes("https:") ? "; Secure" : ""}` } });
 
@@ -30,6 +33,9 @@ const redirect = (location, cookie) =>
 const app = {
   // who: each page, each room and each connection asks this
   authenticate: (req) => {
+    // (an agent acts for somebody, and is known as an agent)
+    const token = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+    if (token) return agents.has(token) ? { user: { id: agents.get(token), agent: true } } : null;
     const s = read(req);
     return s ? { user: { id: s.name }, expires: s.until } : null;
   },

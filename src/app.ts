@@ -9,6 +9,7 @@ import { createSync, type Sync, type SyncAccess, type Visit } from "@wcstack/syn
 import { type Cloud, type Core, empty, type Here, type Kind, type Linked, say, sleep, type Where } from "./base.js";
 import type { Databases } from "./components/database.js";
 import { Addresses, type Markup, type Part, readMarkup, type Tags } from "./markup.js";
+import { type McpAccess, mcpOf, toolsOf } from "./mcp.js";
 import { bodyOf, type PageHtml, pageOf, Pages } from "./pages.js";
 import { Pace } from "./pace.js";
 import { inside, meet, overlap, ROOM } from "./place.js";
@@ -20,12 +21,14 @@ export type Route = (req: Request, app: { recheck(): Promise<void> }) => Respons
 export type AppAccess = SyncAccess & {
   /** The body of each webhook, by the name its tag gives: `(t) => ({ title: t.text(200) })`. */
   receive?: Record<string, Parameters<typeof receiver>[0]>;
+  /** What of it an agent may use, at `/mcp`. */
+  mcp?: McpAccess;
   /** Path → function. */
   routes?: Record<string, Route>;
 };
 type Kept<A> = A extends { authenticate?: infer F } ? Omit<A, "authenticate"> & { authenticate?: F | (A extends { mode: "single" } ? false : never) } : never;
 /** The default export of access.js in rooms/…: the same without `routes`. Who a request is from is said by app.js; `authenticate: false` with `mode: "single"`: a state for each browser. */
-export type RoomAccess = Kept<SyncAccess> & Pick<AppAccess, "receive">;
+export type RoomAccess = Kept<SyncAccess> & Pick<AppAccess, "receive" | "mcp">;
 /** The default export of app.js, in an app with pages/ and rooms/: what holds for all of them. */
 export interface SiteAccess {
   /** Who a request is from. An `authenticate` of a room's own access.js takes its place there. */
@@ -109,6 +112,7 @@ interface Said {
   state: any;
   access: SyncAccess;
   routes: Record<string, Route>;
+  agents: { mcp: McpAccess; tools: ReturnType<typeof toolsOf> } | undefined;
   /** There is one state for all. */
   alone: boolean;
   /** Whoever asks says which room: it is in the addresses. */
@@ -192,7 +196,7 @@ async function said(kind: string | null, markup: Markup, pages: PageHtml[], opti
     asked = (path: string): string => (at === null ? path : posix.join(at, path)),
     state = await load(asked(markup.state)),
     given = (await load(asked(markup.access))) as AppAccess,
-    { receive = {}, routes = {}, ...access } = kind === null ? given : ofKind(kind, given, site, (why) => {
+    { receive = {}, routes = {}, mcp, ...access } = kind === null ? given : ofKind(kind, given, site, (why) => {
       throw new Error(`${from}access.js: ${why}`);
     });
   if (!state || typeof state !== "object") throw new Error(`${asked(markup.state)}: no default export`);
@@ -247,7 +251,8 @@ async function said(kind: string | null, markup: Markup, pages: PageHtml[], opti
         throw new Error(`${file}: <${p.tag} path="${p.attrs.path}">: for some room it is the same place as "${attrs.path}" for another`);
     Kind.check(p.attrs, where(p), (core) => hub().bind(core, p.bound)());
   }
-  return { kind, markup, state, access: access as SyncAccess, routes, alone, named, pages, where };
+  const tools = mcp && toolsOf(mcp, access as SyncAccess, state, kind === null ? "access" : `${from}access.js`);
+  return { kind, markup, state, access: access as SyncAccess, routes, agents: mcp && { mcp, tools: tools! }, alone, named, pages, where };
 }
 const addressOfState = (kind: string, { state }: Markup): string => new URL(state, `http://localhost/rooms/${kind}/`).pathname;
 const fileOf = ({ kind }: Said): string => `${kind === null ? "" : `rooms/${kind}/`}server.html`;
@@ -316,6 +321,8 @@ interface Rooms {
   draw(req: Request, v: Extract<Visit, { user: unknown }>, page: PageHtml): Promise<string>;
   door(req: Request, asked: Request, at: string, id: string | null): Promise<Response>;
   connect: Sync["connect"];
+  /** What an agent asks for, where access.js has `mcp`. `asked` as for `door`. */
+  mcp: ((req: Request, asked: Request) => Promise<Response>) | undefined;
   stop(): void;
 }
 /** A browser that has not brought the cookie of `mode: "single"` has no state yet, but for the page. */
@@ -404,6 +411,7 @@ async function roomsOf(one: Said, options: AppOptions, own: Map<string, (req: Re
     if (!clocks.has(key)) clocks.set(key, clock(key, next, () => round(key).catch((e) => console.error(e))));
   }
   return {
+    mcp: one.agents && mcpOf(one.agents.mcp, one.agents.tools, { own: fromHere, visit: sync.visit, use: sync.use, away: away && ((room, req) => away(objectOf(kind, room), req)) }),
     said: one,
     sync,
     as(req, room) {
@@ -456,6 +464,8 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
   for (const [path, fn] of Object.entries(routes))
     if (typeof fn !== "function" || !addresses.add(path, false))
       throw new Error(`${at}: routes: "${path}" is an address of its own, like "/sign-in", with a function`);
+  const agents = kinds.some((k) => k.agents);
+  if (agents && !addresses.add("/mcp", false)) throw new Error(`${at}: "/mcp" is the address of mcp, and something else has it`);
   // (a page that another address hides would never be seen)
   for (const p of pages.all) if (p.path !== "/" && p.path !== null && (!addresses.add(p.path, false) || file(p.path, new Request("http://localhost")))) throw new Error(`${p.file}: something else is at ${p.path}`);
   if (signIn?.startsWith("/")) {
@@ -472,7 +482,7 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
   const from = [...all.values()][0],
     allowed = (req: Request): boolean => origins.includes(req.headers.get("origin") ?? "");
   let ended = false;
-  /** The room that a connection is for, and the request its sync asks. */
+  /** The room that a connection or an agent is for, and the request its sync asks. */
   function called(req: Request): [Rooms, Request] | null {
     if (!site) return [from!, req];
     const { searchParams } = new URL(req.url),
@@ -527,6 +537,10 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
     if (away && hooks.has(pathname)) return away(objectOf(kinds.find((k) => k.markup.parts.some((p) => p.attrs.url === pathname))!.kind, null), req);
     const hook = own.get(pathname);
     if (hook) return hook(req);
+    if (agents && pathname === "/mcp") {
+      const to = called(req);
+      return to?.[0].mcp?.(req, to[1]) ?? empty(404);
+    }
     const reads = req.method === "GET" || req.method === "HEAD";
     if (Object.hasOwn(routes, pathname)) return reads || allowed(req) ? routes[pathname]!(req, { recheck }) : say(403, "another site");
     const door = doorAt(pathname);

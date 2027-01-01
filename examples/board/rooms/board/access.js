@@ -27,11 +27,32 @@ const access = {
     "files.*": { add: true, remove: ({ user, row }) => user.role === "admin" || mine({ user, row }) },
   },
   commands: {
+    addCard: {
+      args: (t) => [t.text(200)],
+      returns: (t) => t.text(64),
+      allow: true,
+      run(state, { user, args: [title], refuse }) {
+        if (!String(title).trim()) refuse("A card needs a title");
+        const id = crypto.randomUUID();
+        state.cards = state.cards.concat({ id, title, owner: user.id, done: false });
+        return id;
+      },
+    },
     clearDone: {
-      allow: admin,
+      allow: ({ user }) => (user.agent ? "An agent may not do this: ask a person" : admin({ user })),
       run(state) {
         state.cards = state.cards.filter((c) => !c.done);
       },
+    },
+  },
+  // what an agent finds at /mcp?kind=board&room=red. The rules above hold for it, too
+  mcp: {
+    name: "board",
+    about: "A board of cards that a team shares. People see every change at once.",
+    read: { cards: "the cards (done: finished)", notice: "what the admin tells everybody" },
+    commands: {
+      addCard: { about: "Puts a new card on the board, and returns its id", args: ["title"] },
+      clearDone: { about: "Removes all finished cards", effect: "destroys" },
     },
   },
 };

@@ -11,7 +11,7 @@ const MOST = 1 << 20;
 let unknown = 0;
 
 /** All of it; or what to answer instead. */
-async function bodyOf(req: Request): Promise<Buffer | Response> {
+export async function bodyOf(req: Request): Promise<Buffer | Response> {
   const all: Uint8Array[] = [];
   let got = 0;
   try {

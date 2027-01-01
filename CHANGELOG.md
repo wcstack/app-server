@@ -11,6 +11,8 @@
 - Two paths of server.html that are one place for some room are found also when one of them has `..` in it.
 - Types: `SiteAccess` for app.js, `RoomAccess` for the access.js of a room.
 - `examples/board` is two pages, and who is signed in is in a signed cookie (`SESSION_SECRET`): it runs at Cloudflare as it is.
+- **The app as an MCP server, for agents (experimental)**: `mcp` in access.js names which shared paths an agent may read and which commands it may call, at `/mcp`. Who it is, where it may enter and what it may do is decided by the same `authenticate`, `room` and `allow` as for a page. With `rooms/` each kind of room has its own `mcp`, and the address names the room: `/mcp?kind=board&room=red`. README, "For agents (MCP)".
+- `examples/board`: a command that adds a card, and agents with a token (`AGENT_TOKENS`).
 
 ## 0.3.2
 

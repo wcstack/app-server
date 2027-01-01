@@ -49,6 +49,7 @@ public/
 - One hub for each (kind of room, name). The address of the connection names the room too, and does not depend on the page's query.
 - 404, redirects, all pages and rooms checked at the start. Two kinds of room that use one table without `shared` stop it.
 - A limit on writes, for each connection and each user.
+- The app as an MCP server for agents, experimental (`mcp` of access.js: reading and commands, who it is by a token. **Made before the rest of 0.4.**) Each kind of room says its own `mcp`, and the address names the room as the connection's does (`/mcp?kind=board&room=red`). Signing in by OAuth comes with the examples of signing in, in 1.0.
 - The sign-in of `examples/board` becomes a signed cookie (as it was, it worked neither at Cloudflare nor on several servers).
 
 **Done when:** `examples/board` is two pages, a list and one board, and one room opened from different pages is in sync, on Node.js and in `wrangler dev`. The three examples of 0.3 run unchanged.

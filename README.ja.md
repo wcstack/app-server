@@ -210,7 +210,7 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 
 - `<wcs-server-access rate="20" user-rate="none">`: 数を変える、または限らない。
 - `authenticate: () => ({ user: { id: "guest" } })` なら、全員が一人の利用者です。順番は代わる代わる回りますが、毎秒200通を全員で分けることになります。`user-rate` を変えるか、一人ひとりに別の id を付けてください。
-- 数えるのはサーバーごと、部屋の種類ごとで、Cloudflareでは部屋ごとです。ファイルの送信、`routes`、ページを描くことは数えません。それらはプロキシで制限してください。
+- 数えるのはサーバーごと、部屋の種類ごとで、Cloudflareでは部屋ごとです。ファイルの送信、`routes`、エージェントの頼み(`/mcp`)、ページを描くことは数えません。それらはプロキシで制限してください。
 
 ### `<wcs-server-sqlite>`
 
@@ -330,13 +330,55 @@ export default {
   write: { "cards.*": { add: true, remove: ({ user, row }) => row.owner === user.id || "ほかの人のものです" } },
   commands: { clearDone: true },
   receive: { posted: (t) => ({ title: t.text(200) }) },        // webhookの本文
+  mcp: { about: "…", read: { cards: "カード" } },               // エージェントが使えるもの
   routes: { "/sign-in": async (req, app) => new Response("…") },
 };
 ```
 
-`receive` と `routes` のほかは、[`@wcstack/sync` の `access`](https://github.com/wcstack/wcstack/tree/main/packages/sync#readme) です。規則の無いものは書き換えられません。`routes` はアプリ自身の住所です。何かを変えるリクエストは、このサイトのページからのものだけが届きます。`app.recheck()` は、すべての接続をその場で確かめ直します。
+`receive` と `mcp` と `routes` のほかは、[`@wcstack/sync` の `access`](https://github.com/wcstack/wcstack/tree/main/packages/sync#readme) です。規則の無いものは書き換えられません。`routes` はアプリ自身の住所です。何かを変えるリクエストは、このサイトのページからのものだけが届きます。`app.recheck()` は、すべての接続をその場で確かめ直します。
 
 **人を分けるのは部屋です。** 部屋にいる人には、そこで共有しているものがすべて見えます。一人にだけ見せたいものは、その人だけの部屋に置いてください(`mode: "single"` と `authenticate`)。
+
+## エージェントから使う(MCP)
+
+access.js に `mcp` を書くと、アプリは `/mcp` で [MCP](https://modelcontextprotocol.io) のサーバーにもなります。Claudeなどのエージェントが、ページで共有しているものを読み、コマンドを呼べます。
+
+```js
+  commands: {
+    addCard: {
+      args: (t) => [t.text(200)],
+      returns: (t) => t.text(64),
+      allow: true,
+      run(state, { user, args: [title], refuse }) { /* … */ },
+    },
+    clearDone: { allow: ({ user }) => !user.agent || "エージェントにはできません。人に頼んでください", run(state) { /* … */ } },
+  },
+  mcp: {
+    name: "board",
+    about: "チームで使うカードの掲示板。",
+    read: { cards: "カード(done: 済んだもの)" },                                       // 共有パス: それが何か
+    commands: {
+      addCard: { about: "カードを足し、そのidを返す", args: ["title"] },                 // 引数の一つひとつに名前
+      clearDone: { about: "済んだカードをすべて消す", effect: "destroys" },
+    },
+  },
+```
+
+- **権利が増えることはありません。** エージェントも、`authenticate` が知っている人として来て、`room` で部屋に入り、`allow` にページと同じ言葉で断られます。変えたものは、ほかの変更と同じように保存され、ページに出ます。
+- **だれなのか**は、リクエストのたびに `Authorization: Bearer <鍵>` で伝わり、あなたの `authenticate` が調べます。答えに自分で印を付ければ(`{ user: { id: "ann", agent: true } }`)、規則の中で、エージェントと、その持ち主の人を見分けられます。`examples/board` は、`AGENT_TOKENS='{"<鍵>":"ann"}'` でそうしています。鍵はパスワードと同じに扱ってください。長く、無作為で、エージェントごとに一つ、すぐに取り消せるものにします。
+- 名前を挙げていないものは、エージェントには見えません。エージェントがアプリについて知るのは、`about` と、それぞれの名前に添えた言葉だけです。項目の意味や単位も書いてください。
+- `effect` は、`"reads"` なら何も変えない、`"destroys"` なら元に戻せないものを消す、という意味です。エージェントはこれを見て、先に持ち主に尋ねるかを決めます。目安であり、何かを防ぐものではありません。防ぐのは `allow` です。
+- `read` が渡すのは、共有パスの全体です。状態が計算するもの(getter)や、表(`$remote.windows`)の行は、`returns` と `effect: "reads"` を書いたコマンドで返してください。
+- 部屋のあるアプリでは、住所で部屋を選びます(`/mcp?board=red`)。`rooms/` のあるアプリでは、種類と名前を書きます(`/mcp?kind=board&room=red`)。`mcp` は、エージェントに使わせる種類ごとに、その access.js に書きます。`mode: "single"` では `authenticate` が要ります。エージェントはクッキーを持たないからです。
+- 話せるのは、2026-07-28 の版と、2025-03-26 から 2025-11-25 までの版です。あるのはツールだけです。
+
+```bash
+export SESSION_SECRET=$(openssl rand -hex 32)
+AGENT_TOKENS='{"k-123":"ann"}' node dist/cli.js dev examples/board
+claude mcp add --transport http board "http://localhost:3000/mcp?kind=board&room=red" --header "Authorization: Bearer k-123"
+```
+
+**エージェントは、ほかの人が書いたものも読みます。** 「全部消して」と書かれたカードは、人にはただの文ですが、エージェントには命令に見えるかもしれません。そういう文にさせてもよいことだけを、許してください。**OAuthでのサインインは、まだありません。** MCPサーバーにつなぐサービスには、それを求めるものが多くあります。いま使えるのは、自分でヘッダーを付けられるエージェントです。
 
 ## 型
 
