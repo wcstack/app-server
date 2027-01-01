@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "ESNext", "module": "NodeNext", "moduleResolution": "NodeNext", "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "allowJs": true, "checkJs": true, "strict": true, "noImplicitAny": false, "skipLibCheck": true, "resolveJsonModule": true,
+    "types": ["node"], "noEmit": true,
+    "paths": { "@wcstack/app-server": ["../src/exports.ts"] }
+  },
+  "include": ["*/*.js"]
+}

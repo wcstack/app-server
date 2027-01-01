@@ -1,5 +1,6 @@
 // The server's side. It is never sent to a browser.
-export default {
+/** @satisfies {import("@wcstack/app-server").AppAccess} */
+const access = {
   // each browser has a state of its own: no sign-in, no rooms
   mode: "single",
   days: 30,
@@ -31,3 +32,5 @@ export default {
     },
   },
 };
+
+export default access;

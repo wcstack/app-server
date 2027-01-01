@@ -1,5 +1,6 @@
 // The server's side. It is never sent to a browser.
-export default {
+/** @satisfies {import("@wcstack/app-server").AppAccess} */
+const access = {
   // everyone, and one list for all
   authenticate: () => ({ user: { id: "guest" } }),
   room: false,
@@ -14,3 +15,5 @@ export default {
   // the body of the webhook
   receive: { posted: (t) => ({ title: t.text(200) }) },
 };
+
+export default access;

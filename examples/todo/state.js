@@ -1,4 +1,6 @@
 // The page's state, and the server's: both run this file.
+// (the types come from `shape` of access.js. A browser does not read this line: it is a comment)
+/** @typedef {import("@wcstack/app-server").Data<typeof import("./access.js").default.shape>} Shared */
 export default {
   // shared with everyone; the rest is each page's own
   $remote: { paths: ["items", "cleanedAt"], status: "sync" },
@@ -14,9 +16,9 @@ export default {
       state.items = state.items.concat({ id: crypto.randomUUID(), title: event.detail.body.title, done: false });
     },
   },
-  items: [],
-  cleanedAt: null,
-  sync: null,
+  items: /** @type {Shared["items"]} */ ([]),
+  cleanedAt: /** @type {Shared["cleanedAt"]} */ (null),
+  sync: /** @type {any} */ (null),
   draft: "",
   get left() {
     return this.$getAll("items.*.done", []).filter((done) => !done).length;
