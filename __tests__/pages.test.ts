@@ -129,6 +129,12 @@ it("authenticate: false の single の部屋は、ブラウザーごと", async 
   expect(first.headers.get("set-cookie")).toMatch(/^wcs_single=/);
   expect(first.text).toContain("first");
 });
+it("sync.user.at は部屋の住所。一つしかない部屋では、種類だけ", async () => {
+  const app = await start(site({ "pages/index.html": SITE["pages/index.html"]!.replace("textContent: title", "textContent: sync.user.at"), "pages/news/index.html": SITE["pages/news/index.html"]!.replace("textContent: title", "textContent: sync.user.at") }));
+  expect((await get(app, "/", "ann")).text).toContain(">/rooms/me</b>");
+  expect((await get(app, "/news", "ann")).text).toContain(">/rooms/all</b>");
+  expect((await get(app, "/boards/home", "ann")).text).toContain(">/rooms/board/home</i>");
+});
 it("状態のファイルとスクリプトは、ブラウザーが持てる", async () => {
   const app = await start(site());
   expect((await get(app, "/rooms/board/state.js")).text).toContain("$remote");
