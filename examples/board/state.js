@@ -1,7 +1,11 @@
 // The page's state, and the server's: both run this file.
 // (the types come from `shape` of access.js. A browser does not read this line: it is a comment)
 /** @typedef {import("@wcstack/app-server").Data<typeof import("./access.js").default.shape>} Shared */
-export default {
+// (what types `this`, and its paths in brackets. It returns what it is given)
+/** @type {typeof import("@wcstack/app-server").defineState} */
+const defineState = (state) => state;
+
+export default defineState({
   $remote: { paths: ["cards", "notice", "files"], status: "sync" },
   $listKeys: { cards: "id", files: "id" },
   cards: /** @type {Shared["cards"]} */ ([]),
@@ -17,6 +21,7 @@ export default {
   get isAdmin() {
     return this.sync?.user?.role === "admin";
   },
+  /** @returns {boolean} */
   get "cards.*.fixed"() {
     return this["cards.*.owner"] !== this.me;
   },
@@ -24,6 +29,7 @@ export default {
   get search() {
     return globalThis.location?.search ?? this.sync?.search ?? "";
   },
+  /** @returns {string} */
   get "files.*.url"() {
     return `/files/${this["files.*.id"]}${this.search}`;
   },
@@ -54,4 +60,4 @@ export default {
       this.problem = e.message;
     }
   },
-};
+});

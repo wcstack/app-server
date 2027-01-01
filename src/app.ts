@@ -4,7 +4,7 @@
  */
 import { resolve } from "node:path";
 import { compile } from "@wcstack/server-lite";
-import { createStateHub, type StateHub } from "@wcstack/state/hub";
+import { createStateHub, type receiver, type StateHub } from "@wcstack/state/hub";
 import { createSync, type Sync, type SyncAccess, type Visit } from "@wcstack/sync";
 import { parse } from "parse5";
 import { type Cloud, type Core, empty, type Here, type Kind, type Linked, say, sleep, type Where } from "./base.js";
@@ -18,7 +18,7 @@ export type Route = (req: Request, app: { recheck(): Promise<void> }) => Respons
 /** The default export of access.js: what `createSync` asks for (`authenticate`, `room`, `shape`, `write`, …), and: */
 export type AppAccess = SyncAccess & {
   /** The body of each webhook, by the name its tag gives: `(t) => ({ title: t.text(200) })`. */
-  receive?: Record<string, unknown>;
+  receive?: Record<string, Parameters<typeof receiver>[0]>;
   /** Path → function. */
   routes?: Record<string, Route>;
 };

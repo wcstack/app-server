@@ -298,10 +298,17 @@ export default access;
 ```js
 // (state.js)
 /** @typedef {import("@wcstack/app-server").Data<typeof import("./access.js").default.shape>} Shared */
-export default {
+/** @type {typeof import("@wcstack/app-server").defineState} */
+const defineState = (state) => state;
+
+export default defineState({
   items: /** @type {Shared["items"]} */ ([]),
+  rename() {
+    this["items.*.title"] = this.draft;
+  },
+  draft: "",
   // …
-};
+});
 ```
 
 ```bash
@@ -312,7 +319,9 @@ npx wcs-schema emit state.js && npx wcs-validate index.html
 
 - `tsc` finds `title` misspelt in state.js, and `wcs-validate` finds it in index.html. `wcs-schema` writes what it needs into `wcstack.manifest.json`: run it again when the shape changes (`wcs-schema check` says so). It has to be 5.6 or later.
 - `@satisfies` has to stand before a `const`. Before `export default {` TypeScript passes over it and says nothing, and `Data` knows no type then.
-- A path in brackets, `this["items.*.title"]`, has no type yet.
+- `defineState` returns what it is given. Its type is what `this` has: the keys of the state, `$getAll` and the others, and the paths in brackets. state.js can import nothing, so the function is written there and only the type comes from the package. Keep its name: `wcs-schema` and `wcs-validate` look for it.
+- In a getter, `this` is checked where the getter says what it returns: `/** @returns {number} */`.
+- A misspelt path in brackets is `wcs-validate`'s to find. `tsc` finds it too without `--noImplicitAny false`, and then asks for the type of each parameter.
 - [`examples/`](examples) are written this way.
 
 ## The boundary

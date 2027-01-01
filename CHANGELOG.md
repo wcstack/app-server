@@ -2,6 +2,11 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## 0.3.1
+
+- **`this` in state.js has types, and so have its paths in brackets** (`this["items.*.title"]`): `defineState` is exported as a type, and state.js writes the function itself, in one line, because it can import nothing. README, "Types".
+- `AppAccess`: the `t` of `receive` has its type.
+
 ## 0.3.0
 
 - **What a row is, is said once, in `access.shape`.** `columns=` of `<wcs-server-sqlite>` and `<wcs-server-postgres>` may be left out, or name only the columns that need more SQL: the others are made from the shape. An app that names all its columns has the same table as before.
