@@ -1,7 +1,11 @@
 // The page's state, and the server's: both run this file.
 // (the types come from `shape` of access.js. A browser does not read this line: it is a comment)
 /** @typedef {import("@wcstack/app-server").Data<typeof import("./access.js").default.shape>} Shared */
-export default {
+// (what types `this`, and its paths in brackets. It returns what it is given)
+/** @type {typeof import("@wcstack/app-server").defineState} */
+const defineState = (state) => state;
+
+export default defineState({
   $remote: { paths: ["products", "cart", "orders"], status: "sync" },
   $listKeys: { products: "id", "cart.items": "id", orders: "id" },
   products: /** @type {Shared["products"]} */ ([]),
@@ -12,12 +16,15 @@ export default {
   sync: /** @type {any} */ (null),
   code: "",
   problem: "",
+  /** @returns {Shared["products"][number] | undefined} */
   get "cart.items.*.product"() {
     return this.products.find((p) => p.id === this["cart.items.*.id"]);
   },
+  /** @returns {string} */
   get "cart.items.*.name"() {
     return this["cart.items.*.product"]?.name ?? "(no longer sold)";
   },
+  /** @returns {number} */
   get "cart.items.*.sum"() {
     return (this["cart.items.*.product"]?.price ?? 0) * this["cart.items.*.count"];
   },
@@ -39,12 +46,12 @@ export default {
   order() {
     return this.ask("order");
   },
-  async ask(...what) {
+  async ask(name, ...args) {
     this.problem = "";
     try {
-      await this.$remoteCall(...what);
+      await this.$remoteCall(name, ...args);
     } catch (/** @type {any} */ e) {
       this.problem = e.message;
     }
   },
-};
+});
