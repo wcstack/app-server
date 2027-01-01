@@ -13,7 +13,7 @@ A whole web app from four files. The page is written with [wcstack](https://gith
 
 `items` of the state is now the table `todo`. A page that changes `items` changes the table, and every open page shows it.
 
-> **Experimental.** Names may change until 1.0. 日本語: [README.ja.md](README.ja.md)
+> **Experimental.** Names may change until 1.0. What comes next: the [roadmap](https://github.com/wcstack/app-server/blob/main/docs/roadmap.md). 日本語: [README.ja.md](README.ja.md)
 
 ## The four files
 
