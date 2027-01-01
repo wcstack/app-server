@@ -14,6 +14,8 @@ export default defineState({
   sync: /** @type {any} */ (null),
   draft: "",
   problem: "",
+  // (read once: to go to another board is to load the page again)
+  search: globalThis.location?.search,
   get me() {
     return this.sync?.user?.id ?? null;
   },
@@ -25,13 +27,10 @@ export default defineState({
   get "cards.*.fixed"() {
     return this["cards.*.owner"] !== this.me;
   },
-  // (the board is in the address of the page, and has to be in the address of a file; the server that draws the page gives it as `sync.search`)
-  get search() {
-    return globalThis.location?.search ?? this.sync?.search ?? "";
-  },
+  // (the board is in the address of the page, and has to be in the address of a file. The server that draws the page has no address of its own: it finds this one in `sync.search`)
   /** @returns {string} */
   get "files.*.url"() {
-    return `/files/${this["files.*.id"]}${this.search}`;
+    return `/files/${this["files.*.id"]}${this.search ?? this.sync?.search ?? ""}`;
   },
   add() {
     const title = this.draft.trim();
