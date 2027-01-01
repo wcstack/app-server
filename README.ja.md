@@ -307,7 +307,7 @@ export default {
 ```bash
 npm install -D typescript@5 @types/node @wcstack/typescript @wcstack/lint
 npx tsc --noEmit --allowJs --checkJs --strict --noImplicitAny false --skipLibCheck --module nodenext --target esnext state.js access.js
-npx wcs-schema emit state.js && npx wcs-validate --strict index.html
+npx wcs-schema emit state.js && npx wcs-validate index.html
 ```
 
 - `title` の書き間違いは、state.js では `tsc` が、index.html では `wcs-validate` が見つけます。`wcs-validate` が使う `wcstack.manifest.json` は、`wcs-schema` が書きます。shape を変えたら作り直してください(`wcs-schema check` が教えます)。`@wcstack/typescript` は5.6以降が要ります。

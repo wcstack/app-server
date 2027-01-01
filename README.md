@@ -307,7 +307,7 @@ export default {
 ```bash
 npm install -D typescript@5 @types/node @wcstack/typescript @wcstack/lint
 npx tsc --noEmit --allowJs --checkJs --strict --noImplicitAny false --skipLibCheck --module nodenext --target esnext state.js access.js
-npx wcs-schema emit state.js && npx wcs-validate --strict index.html
+npx wcs-schema emit state.js && npx wcs-validate index.html
 ```
 
 - `tsc` finds `title` misspelt in state.js, and `wcs-validate` finds it in index.html. `wcs-schema` writes what it needs into `wcstack.manifest.json`: run it again when the shape changes (`wcs-schema check` says so). It has to be 5.6 or later.
