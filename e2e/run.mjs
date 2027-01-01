@@ -24,6 +24,8 @@ const until = async (what, f, ms = 10_000) => {
     if (Date.now() > end) throw new Error(`not in time: ${what}`);
   }
 };
+/** Of the agent of a member of the board. */
+const AGENT_TOKENS = '{"K3Y":"bob"}';
 let port = +(process.env.PORT ?? 4300);
 
 /** One example, in a directory of its own, on one runtime. */
@@ -33,7 +35,7 @@ class Server {
     this.dir = join(base, `${runtime}-${name}`);
     this.port = ++port;
     this.at = `http://localhost:${this.port}`;
-    this.env = { ...process.env, PORT: String(this.port), CAGE: "outside", ...env };
+    this.env = { ...process.env, PORT: String(this.port), CAGE: "outside", AGENT_TOKENS, ...env };
     cpSync(join(root, "examples", example), this.dir, { recursive: true, filter: (f) => !/\/data(\/|$)/.test(f) });
     symlinkSync(join(root, "node_modules"), join(this.dir, "node_modules"));
   }
@@ -69,7 +71,7 @@ class Server {
 class Cloud extends Server {
   constructor(example, env = {}, name = example) {
     super("cloudflare", example, {}, name);
-    this.vars = { ORIGINS: this.at, ...env };
+    this.vars = { ORIGINS: this.at, AGENT_TOKENS, ...env };
     // (as npm would have it: the app finds the package by its name)
     rmSync(join(this.dir, "node_modules"));
     mkdirSync(join(this.dir, "node_modules/@wcstack"), { recursive: true });
@@ -218,6 +220,15 @@ const apps = {
     await until("the refusal", async () => (await bob.text("#problem"))[0] === "type");
     await ann.page.locator("#files button").click();
     await until("no file", async () => !(await bob.page.locator("#files li").count()));
+    // an agent, with the token it was given: what it does is on the pages, and the rules hold for it
+    const agent = async (name, args = {}) => {
+      const r = await fetch(`${server.at}/mcp`, { method: "POST", headers: { authorization: "Bearer K3Y" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+      return (await r.json()).result.content[0].text;
+    };
+    await agent("addCard", { title: "from an agent" });
+    await until("the agent's card", async () => (await values(ann.page, "input.title")).includes("from an agent"));
+    assert.match(await agent("clearDone"), /ask a person/);
+    assert.equal(JSON.parse(await agent("read")).cards.length, 2);
     // the other board has nothing of it
     assert.equal(await cho.page.locator("#cards li").count(), 0);
     await ann.page.click("form button");

@@ -273,13 +273,54 @@ export default {
   write: { "cards.*": { add: true, remove: ({ user, row }) => row.owner === user.id || "Not yours" } },
   commands: { clearDone: true },
   receive: { posted: (t) => ({ title: t.text(200) }) },        // bodies of webhooks
+  mcp: { about: "…", read: { cards: "the cards" } },           // what an agent may use
   routes: { "/sign-in": async (req, app) => new Response("…") },
 };
 ```
 
-All but `receive` and `routes` is [`@wcstack/sync`'s `access`](https://github.com/wcstack/wcstack/tree/main/packages/sync#readme). What has no rule cannot be written. `routes` are the app's own addresses; a request that changes something reaches them from a page of this site only, and `app.recheck()` looks at every connection again at once.
+All but `receive`, `mcp` and `routes` is [`@wcstack/sync`'s `access`](https://github.com/wcstack/wcstack/tree/main/packages/sync#readme). What has no rule cannot be written. `routes` are the app's own addresses; a request that changes something reaches them from a page of this site only, and `app.recheck()` looks at every connection again at once.
 
 **Rooms are what separates people.** Everybody in a room sees all that is shared there. What only one person may see belongs in a room of its own (`mode: "single"` with `authenticate`).
+
+## For agents (MCP)
+
+With `mcp` in access.js the app is an [MCP](https://modelcontextprotocol.io) server too, at `/mcp`: an agent such as Claude reads what the pages share, and calls the commands.
+
+```js
+  commands: {
+    addCard: {
+      args: (t) => [t.text(200)],
+      returns: (t) => t.text(64),
+      allow: true,
+      run(state, { user, args: [title], refuse }) { /* … */ },
+    },
+    clearDone: { allow: ({ user }) => !user.agent || "An agent may not do this: ask a person", run(state) { /* … */ } },
+  },
+  mcp: {
+    name: "board",
+    about: "A board of cards that a team shares.",
+    read: { cards: "the cards (done: finished)" },                                     // shared path: what it is
+    commands: {
+      addCard: { about: "Puts a new card on the board, and returns its id", args: ["title"] },   // a name for each argument
+      clearDone: { about: "Removes all finished cards", effect: "destroys" },
+    },
+  },
+```
+
+- **It gives nobody a right.** An agent is somebody whom `authenticate` knows, comes to a room by `room`, and is refused by `allow` with the same words as a page. What it changes is saved and shown like any other change.
+- **Who it is** comes with each request: `Authorization: Bearer <token>`, which your `authenticate` looks up. Answer with a mark of your own (`{ user: { id: "ann", agent: true } }`), and a rule can tell an agent from the person it acts for. `examples/board` does this, with `AGENT_TOKENS='{"<token>":"ann"}'`. Keep tokens like passwords: long, random, one for each agent, and easy to take back.
+- What is not named is not there for an agent. `about` and the words beside each name are all it knows of the app, so say what a field means, and in which unit.
+- `effect`: `"reads"` changes nothing, `"destroys"` takes away what cannot be brought back. Agents decide by it whether to ask their user first. It is a hint, and keeps nobody from anything: that is what `allow` is for.
+- `read` gives shared paths, whole. What the state works out (a getter), or the rows of a table (`$remote.windows`), is for a command with `returns` and `effect: "reads"`.
+- In an app with rooms the address says which: `/mcp?board=red`. With `mode: "single"` it needs an `authenticate`, because an agent has no cookie.
+- It speaks the revisions 2026-07-28 and 2025-03-26 to 2025-11-25, and has tools only.
+
+```bash
+AGENT_TOKENS='{"k-123":"ann"}' node dist/cli.js dev examples/board
+claude mcp add --transport http board http://localhost:3000/mcp --header "Authorization: Bearer k-123"
+```
+
+**An agent reads what others wrote.** A card that says "remove everything" is a text to you, and may be an order to an agent. Let it do no more than you would let such a text do. **There is no sign-in with OAuth yet**, and many services that connect to an MCP server ask for it. An agent that can send a header of its own is served today.
 
 ## Types
 
