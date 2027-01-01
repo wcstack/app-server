@@ -204,6 +204,16 @@ const apps = {
       read = await ann.context.request.get(server.at + href);
     assert.equal(await read.text(), "hello");
     assert.equal((await cho.context.request.get(server.at + href.split("?")[0])).status(), 404);
+    // the board is in the address: so it is in a file's, as the server draws it, and once the page is live
+    for (const javaScriptEnabled of [false, true]) {
+      const there = await person(server, "/sign-in.html", await browser.newContext({ javaScriptEnabled }));
+      await there.page.fill("[name=name]", "ann");
+      await there.page.click("button");
+      await there.page.goto(`${server.at}/?board=red`);
+      if (javaScriptEnabled) await there.live();
+      assert.equal(await there.page.locator("#files a").getAttribute("href"), `${href}?board=red`);
+      assert.deepEqual(there.wrong, []);
+    }
     await bob.page.setInputFiles("#file", { name: "x.png", mimeType: "image/png", buffer: Buffer.from("not one") });
     await until("the refusal", async () => (await bob.text("#problem"))[0] === "type");
     await ann.page.locator("#files button").click();
