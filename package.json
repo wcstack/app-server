@@ -1,6 +1,6 @@
 {
   "name": "@wcstack/app-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A whole web app from server.html, index.html, state.js and access.js: the server's side written as bindings, with @wcstack/state.",
   "type": "module",
   "exports": {
@@ -57,9 +57,9 @@
     "node": ">=22.13"
   },
   "dependencies": {
-    "@wcstack/server-lite": "5.5.0",
-    "@wcstack/state": "5.5.0",
-    "@wcstack/sync": "5.5.0",
+    "@wcstack/server-lite": "5.6.0",
+    "@wcstack/state": "5.6.0",
+    "@wcstack/sync": "5.6.0",
     "parse5": "^8.0.0",
     "pg": "^8.23.1",
     "ws": "^8.18.0"
