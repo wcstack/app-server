@@ -13,7 +13,7 @@
 
 これで、状態の `items` は、表 `todo` そのものになります。どこかのページが `items` を変えると表が変わり、開いているすべてのページに出ます。
 
-> **実験版です。** 1.0までは名前が変わることがあります。English: [README.md](README.md)
+> **実験版です。** 1.0までは名前が変わることがあります。これからの予定は[ロードマップ](https://github.com/wcstack/app-server/blob/main/docs/roadmap.ja.md)にあります。English: [README.md](README.md)
 
 ## 4つのファイル
 
