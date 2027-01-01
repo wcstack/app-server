@@ -1,10 +1,10 @@
 /** `wcs-app-server worker [dir]`: the app as a program for Cloudflare Workers, which `wrangler` runs (`dev`) and deploys. */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { components } from "./components/cloudflare.js";
 import { listOf } from "./files.js";
 import { readMarkup } from "./markup.js";
-import { sentOf } from "./open.js";
+import { sentOf, textsOf } from "./open.js";
 import { place } from "./place.js";
 
 const FIRST = "// Made by `wcs-app-server worker`: do not edit.\n";
@@ -12,12 +12,14 @@ const FIRST = "// Made by `wcs-app-server worker`: do not edit.\n";
 export function workerOf(at: string, client?: string): string[] {
   const dir = realpathSync(resolve(at)),
     out = join(dir, "worker"),
-    text = (name: string): string => readFileSync(join(dir, name), "utf8"),
-    server = text("server.html"),
-    { state, access, parts } = readMarkup(server, components),
+    { states, site, server, index: html } = textsOf(dir, components, (html) => html),
+    all = site ? [...site.rooms].map(([kind, text]) => ({ at: `rooms/${kind}`, ...readMarkup(text, components, `rooms/${kind}/server.html`) })) : [{ at: "", ...readMarkup(server, components) }],
+    parts = all.flatMap((m) => m.parts),
+    // (as `load` is asked for them)
+    modules = [...new Set([...all.flatMap((m) => [m.state, m.access].map((p) => (site ? posix.join(m.at, p) : p))), ...(site ? [site.app] : [])])],
     q = JSON.stringify;
   // (Cloudflare gives them to who asks, before the program is asked)
-  const files = listOf(join(dir, "public"), sentOf(dir, state, client)),
+  const files = listOf(join(dir, "public"), sentOf(dir, states, client)),
     index = join(out, "index.js");
   if (existsSync(index) ? !readFileSync(index, "utf8").startsWith(FIRST) : existsSync(join(out, "public"))) throw new Error(`${out} is there, and was not made by this: give it another name`);
 
@@ -43,13 +45,13 @@ export function workerOf(at: string, client?: string): string[] {
     index,
     `${FIRST}import "@wcstack/app-server/hardened";
 import { onCloudflare } from "@wcstack/app-server/cloudflare";
-import state from ${from(state)};
-import access from ${from(access)};
-
+${modules.map((m, i) => `import module${i} from ${from(m)};
+`).join("")}
 const { worker, Room } = onCloudflare({
   server: ${q(server)},
-  index: ${q(text("index.html"))},
-  modules: { ${q(state)}: state, ${q(access)}: access },
+  index: ${q(html)},${site ? `
+  site: ${q({ ...site, rooms: [...site.rooms], pages: [...site.pages] })},` : ""}
+  modules: { ${modules.map((m, i) => `${q(m)}: module${i}`).join(", ")} },
   texts: ${q(texts)},
   files: ${q([...files.keys()])},
 });

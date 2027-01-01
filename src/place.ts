@@ -1,6 +1,6 @@
 /** Where the paths of server.html lead, and the few ways the disk is written to. */
 import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 
 /** A room's name. */
 export const ROOM = /^[\w-]{1,64}$/;
@@ -35,14 +35,18 @@ export function perRoom(path: string | undefined, where: { dir: string; data: st
   if (where.room !== null && !readonly && !path?.includes("{room}")) no("every room would write this: put {room} in the path");
   return place(path, where, where.room, readonly, no);
 }
-/** Of two paths with `{room}`: whether that of one room could be, or be in, that of another. */
-export function meet(a: string, b: string): boolean {
-  const [x, y] = [a, b].map((p) => p.split("/").filter((s) => s && s !== ".")) as [string[], string[]];
+/** Of two paths with `{room}`: whether one could be, or be in, the other, for some rooms. */
+export const overlap = (a: string, b: string): boolean => compare(a, b) !== null;
+/** ... and that of one room, that of another. */
+export const meet = (a: string, b: string): boolean => compare(a, b) === true;
+/** null: they have nothing to do with each other. True: for two different rooms. */
+function compare(a: string, b: string): boolean | null {
+  const [x, y] = [a, b].map((p) => posix.normalize(p).split("/").filter((s) => s && s !== ".")) as [string[], string[]];
   let other = false;
   for (let i = 0; i < Math.min(x.length, y.length); i++) {
     if (x[i] === y[i]) continue;
     const name = x[i] === "{room}" ? y[i]! : y[i] === "{room}" ? x[i]! : "";
-    if (!ROOM.test(name)) return false;
+    if (!ROOM.test(name)) return null;
     other = true;
   }
   return other;

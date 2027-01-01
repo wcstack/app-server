@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workerOf } from "../src/worker.js";
 import { ACCESS, fails, files, type Files, item, nap, type Page, quiet, RULES, SQLITE, STATE, until } from "./support.js";
+import { rules, SITE, table } from "./site.js";
 import { Cloud } from "./workers.js";
 
 const TABLE = SQLITE.replace("columns=", 'room-column="room" columns='),
@@ -517,5 +518,87 @@ describe("使えない書きかた", () => {
     expect(await no(`<wcs-server-directory path="./m" url="/m" data-wcs="files: items"></wcs-server-directory>`)).toContain("no directory");
     expect(await no(`<wcs-server-uploads path="./data/m" url="/m" data-wcs="files: items"></wcs-server-uploads>`)).toContain("bucket-env");
     expect(await no(`<wcs-server-uploads bucket-env="DB" url="/m" accept=".txt" data-wcs="files: items"></wcs-server-uploads>`)).toContain("R2 binding");
+  });
+});
+
+describe("pages/ と rooms/", () => {
+  const UPLOADS = `<wcs-server-uploads bucket-env="FILES" url="/files" accept=".txt" data-wcs="files: files"></wcs-server-uploads>`,
+    site = (more: Files = {}): string => files({ ...SITE, "rooms/board/server.html": rules(table("card") + UPLOADS), ...more }),
+    begin = async (more?: Files): Promise<{ c: Cloud; bucket: Bucket }> => {
+      const bucket = new Bucket();
+      return { c: await Cloud.of(site(more), { FILES: bucket }), bucket };
+    };
+  it("部屋ごとに一つの Durable Object。違うページから入っても同じ部屋で、種類が違えば別", async () => {
+    const { c } = await begin(),
+      a = await page(c, "ann", "?kind=board&room=home"),
+      b = await page(c, "bob", "?kind=board&room=home"),
+      d = await page(c, "bob", "?kind=me");
+    for (const p of [a, b, d]) await p.open();
+    await a.add("items", item("1", "for home"));
+    expect(await until(() => JSON.stringify(b.got).includes("for home"))).toBe(true);
+    expect(d.got).toEqual([]);
+    for (const path of ["/boards/home", "/boards/home/print"]) expect((await c.get(path, "ann")).text).toMatch(/room="home"[^]*\/rooms\/board\/home<[^]*for home/);
+    expect((await c.get("/news", "ann")).status).toBe(200);
+    expect((await c.get("/", "ann")).status).toBe(200);
+    expect([...c.cells.keys()].map((k) => k.replace(/^me\..{43}$/, "me.…"))).toEqual(["board.home", "me.…", "all.", "me.…"]);
+    expect(c.cell("board.home").rows("SELECT id, room FROM card")).toEqual([{ id: "1", room: "home" }]);
+    expect(c.cell("board.home").tables()).not.toContain("mine");
+  });
+  it("入口で断る。部屋の無いページと、無いページは、部屋を起こさない", async () => {
+    const { c } = await begin();
+    expect((await c.get("/boards/closed", "ann")).status).toBe(403);
+    expect((await c.get("/boards/home")).status).toBe(303);
+    expect((await c.get("/sign-in")).text).toBe(SITE["pages/sign-in/index.html"]);
+    expect(await c.get("/nothing", "ann")).toMatchObject({ status: 404, text: SITE["pages/404.html"] });
+    expect(await c.dial("ann", "?kind=board&room=closed")).toBe(4403);
+    expect(await c.dial("ann", "?kind=x")).toBe(4403);
+    expect(await c.dial(null, "?kind=board&room=home")).toBe(4401);
+    expect((await c.get("/rooms/board/state.js")).text).toContain("$remote");
+    expect(c.cells.size).toBe(0);
+  });
+  it("部屋は、ほかの種類の部屋あての頼みを受けない", async () => {
+    quiet();
+    const { c } = await begin();
+    await (await page(c, "ann", "?kind=board&room=home")).open();
+    for (const path of ["/", "/boards/other", "/news"]) {
+      const r = await c.cell("board.home").fetch(new Request(`http://localhost:3000${path}`, { headers: { host: "localhost:3000", cookie: "user=ann" } }));
+      expect([path, r.status]).toEqual([path, 500]);
+    }
+  });
+  it("部屋のファイルは、バケツの中でも種類ごと。眠って目覚めても続く", async () => {
+    const { c, bucket } = await begin(),
+      form = new FormData();
+    form.append("file", new File(["hello"], "a.txt"));
+    const r = new Response(form),
+      body = await r.arrayBuffer(),
+      sent = await c.get("/rooms/board/home/files", "ann", { method: "POST", body, headers: { "content-type": r.headers.get("content-type")!, "content-length": String(body.byteLength), origin: "http://localhost:3000" } });
+    expect(sent.status).toBe(201);
+    const a = await page(c, "ann", "?kind=board&room=home"),
+      [f] = (await a.open()).files;
+    expect([...bucket.all.keys()]).toEqual([`board.home/${f.id}`]);
+    expect((await c.get(`/rooms/board/home/files/${f.id}`, "ann")).text).toBe("hello");
+    expect((await c.get(`/rooms/board/other/files/${f.id}`, "ann")).status).toBe(404);
+    c.cell("board.home").sleep();
+    expect(await a.add("items", item("2"))).toMatchObject({ ok: true });
+    expect(c.cell("board.home").rows("SELECT id FROM card")).toEqual([{ id: "2" }]);
+  });
+  it("時計は、その種類の部屋でだけ鳴る", async () => {
+    const clock = `<wcs-server-schedule every="60000" data-wcs="eventToken.fired: rang"></wcs-server-schedule>`,
+      { c } = await begin({
+        "rooms/me/server.html": rules(table("mine") + clock, ""),
+        "rooms/me/state.js": STATE.replace("$remote: {", '$eventTokens: ["rang"], $on: { rang: (state) => { state.items = state.items.concat({ id: "c" + state.items.length, text: "tick", done: false }); } }, $remote: {').replace('"title", ', ""),
+        "rooms/me/access.js": SITE["rooms/me/access.js"]!.replace("title: t.text(50), ", "").replace('"title", ', ""),
+      });
+    for (const q of ["?kind=me", "?kind=board&room=home"]) {
+      const p = await page(c, "ann", q);
+      await p.open();
+      await p.add("items", item("1"));
+      p.end.close();
+    }
+    const [me, board] = [...c.cells.values()];
+    await me!.ring(Date.now() + 61_000);
+    await board!.ring(Date.now() + 61_000);
+    expect(me!.rows("SELECT id FROM mine ORDER BY id")).toEqual([{ id: "1" }, { id: "c1" }]);
+    expect(board!.rows("SELECT id FROM card")).toEqual([{ id: "1" }]);
   });
 });

@@ -127,13 +127,13 @@ export class Cloud {
   readonly said: string[];
   /** `dir` のアプリを、`wcs-app-server worker` が作るとおりに動かす。 */
   static async of(dir: string, bindings: Record<string, any> = {}): Promise<Cloud> {
-    const said = workerOf(dir, join(dir, "state.js")),
+    const said = workerOf(dir, join(dir, existsSync(join(dir, "app.js")) ? "app.js" : "state.js")),
       { onCloudflare } = await import("../src/hosts/cloudflare.js"),
       text = readFileSync(join(dir, "worker", "index.js"), "utf8"),
-      from = (name: string): Promise<any> => import(join(dir, "worker", JSON.parse(new RegExp(`^import ${name} from (".*");`, "m").exec(text)![1]!))),
-      [state, access] = await Promise.all([from("state"), from("access")]),
-      program = new Function("state", "access", `return (${/onCloudflare\((\{[^]*\})\);\nexport/.exec(text)![1]})`);
-    return new Cloud(dir, said, onCloudflare(program(state.default, access.default)), bindings);
+      modules = [...text.matchAll(/^import (module\d+) from (".*");/gm)].map(([, name, path]): [string, string] => [name!, join(dir, "worker", JSON.parse(path!))]),
+      all = await Promise.all(modules.map(([, path]) => import(path))),
+      program = new Function(...modules.map(([name]) => name), `return (${/onCloudflare\((\{[^]*\})\);\nexport/.exec(text)![1]})`);
+    return new Cloud(dir, said, onCloudflare(program(...all.map((m) => m.default))), bindings);
   }
   private constructor(dir: string, said: string[], { worker, Room }: ReturnType<typeof On>, bindings: Record<string, any>) {
     vi.stubGlobal("Response", Answer);
