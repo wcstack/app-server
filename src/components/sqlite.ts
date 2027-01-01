@@ -1,6 +1,6 @@
 import type { Query, RowChanges } from "@wcstack/state/hub";
 import { type Attrs, amount, Component, declare, type Here, refused, stale, type Where } from "../base.js";
-import { coding, type Column, columnsOf, fitting, holding, indexesOf, keysOf, type Lacking, lacking, named, settle, type Spec } from "../tables.js";
+import { coding, type Column, filled, fitting, holding, indexesOf, keysOf, type Lacking, lacking, named, settle, type Spec } from "../tables.js";
 import { type Joined, nobody, type Statement } from "./database.js";
 
 interface Options extends Spec {
@@ -31,7 +31,7 @@ export class Sqlite extends Component {
     const no = (why: string): never => {
       throw new Error(`<wcs-server-sqlite table="${table}">: ${why}`);
     };
-    const spec = named({ table, key, columns: columnsOf(columns), indexes: indexesOf(index), room }, attrs, where, no);
+    const spec = named({ table, key, columns: filled(columns, where.fields, no), indexes: indexesOf(index), room }, attrs, where, no);
     holding(spec, where.fields, no);
     return { ...spec, file: where.sqlite.place(path, where, no), poll: amount(poll, 500, no, "poll"), no };
   }

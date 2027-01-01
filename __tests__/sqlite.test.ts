@@ -161,3 +161,24 @@ describe("今ある表", () => {
     await nap();
   });
 });
+
+describe("columns= の無い表", () => {
+  const bare = SQLITE.replace(/\s*columns="[^"]*"/, ""),
+    some = (c: string): Files => ({ "server.html": RULES + bare.replace("table=", `columns="${c}" table=`) }),
+    made = (dir: string): any => rowsIn(dir, "SELECT name, type, \"notnull\" AS must FROM pragma_table_info('item')").map((r) => Object.values(r).join(" "));
+  it("列は access.shape から作られ、行が保存される", async () => {
+    expect(bare).not.toContain("columns");
+    const dir = files({ "server.html": RULES + bare }),
+      a = await dial(await start(dir), "ann");
+    await a.open();
+    expect(made(dir)).toEqual(["id TEXT 1", "text TEXT 1", "done boolean 1"]);
+    expect(await a.add("items", item("1", "one", true))).toMatchObject({ ok: true });
+    expect(rowsIn(dir)).toEqual([{ id: "1", text: "one", done: 1 }]);
+  });
+  it("一部だけ書けば、残りが作られる。shape に無い名前と混ぜると始まらない", async () => {
+    const dir = files(some("text text check(length(text) > 0)"));
+    await start(dir);
+    expect(made(dir)).toEqual(["text TEXT 0", "id TEXT 1", "done boolean 1"]);
+    await expect(start(files(some("txet text")))).rejects.toThrow(/has "txet", which access.shape has not, and lacks "id"/);
+  });
+});
