@@ -56,6 +56,21 @@ describe("部屋", () => {
     expect(b.got).toEqual([]);
     expect(c.cell("b").rows("SELECT * FROM item")).toEqual([]);
   });
+  it("一つの表を二つの一覧につなぐと、タグの書き方が違っても、もう片方に出る", async () => {
+    const rows = "t.list({ id: t.text(20), text: t.text(50), done: t.flag() }, 50)",
+      c = await Cloud.of(
+        files({
+          "index.html": `<html><head></head><body><wcs-state src="./state.js" enable-ssr></wcs-state></body></html>`,
+          "state.js": `export default { $remote: { paths: ["a", "b"] }, $listKeys: { a: "id", b: "id" }, a: [], b: [] };`,
+          "access.js": ACCESS.replace(/shape:.*\n/, `shape: (t) => ({ a: ${rows}, b: ${rows} }),\n`).replace('["title", "items"]', '{ "a.*": true, "b.*": true }'),
+          "server.html": RULES.replace(' unsaved="title"', "") + TABLE.replace("rows: items", "rows: a") + TABLE.replace("rows: items", "rows: b").replace("room-column", 'poll="700" room-column'),
+        }),
+      ),
+      p = await page(c);
+    await p.open();
+    expect(await p.add("a", item("1", "milk"))).toMatchObject({ ok: true });
+    expect(await until(async () => (await (await page(c)).open()).b.length)).toBe(true);
+  });
   it("部屋は、ほかの部屋あての頼みを受けない", async () => {
     const said = quiet(),
       c = await Cloud.of(files(ROOMS));

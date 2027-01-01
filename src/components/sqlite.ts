@@ -85,6 +85,7 @@ export class Sqlite extends Component {
   /** The room, for the queries that ask for it. */
   private readonly mine: string[];
   private readonly from: string;
+  private readonly table: string;
   private readonly file: Joined<Statements>;
   constructor(attrs: Attrs, where: Here) {
     super();
@@ -96,6 +97,7 @@ export class Sqlite extends Component {
     this.code = coding(columns, where.fields, Number);
     this.windowed = where.hub.isTable(where.bound.rows!);
     this.key = key;
+    this.table = table;
     this.mine = room === undefined ? [] : [where.room!];
     // one table for every room: each reads and writes its own rows only, whatever key a page sends
     this.from = `FROM ${table} WHERE ${room === undefined ? "1" : `${room} = ?`}`;
@@ -178,17 +180,16 @@ export class Sqlite extends Component {
         if (other) throw refused("constraint", `"${other.name}" would not be kept as it is (${other.type})`);
       }
     });
-    // (its own connection does not hear of it: the other rooms of a shared table)
-    if (!this.mine.length)
-      for (const m of this.file.live)
-        if (m !== this)
-          setImmediate(() => {
-            try {
-              if (this.file.live.has(m)) m.changed();
-            } catch (e) {
-              console.error(e);
-            }
-          });
+    // (its own connection does not hear of it: the other rooms of a shared table, and another list of the same rows)
+    for (const m of this.file.near())
+      if (m !== this && m instanceof Sqlite && m.table === this.table && (!this.mine.length || !m.mine.length || m.mine[0] === this.mine[0]))
+        setImmediate(() => {
+          try {
+            if (m.file.live.has(m)) m.changed();
+          } catch (e) {
+            console.error(e);
+          }
+        });
   }
   close(): void {
     this.file.leave(this);

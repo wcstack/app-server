@@ -72,6 +72,8 @@ export const disk: Databases = {
         c = {
           db,
           live,
+          // (another connection notices by itself)
+          near: () => live,
           own,
           leave(m) {
             live.delete(m);

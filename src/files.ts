@@ -23,6 +23,14 @@ const TYPES: Record<string, string> = {
   ".wasm": "application/wasm",
   ".webmanifest": "application/manifest+json",
 };
+/** Another one for each content. */
+export const markOf = (body: Uint8Array): string => createHash("sha256").update(body).digest("base64url").slice(0, 22);
+/** Whether who asks can read `how`. */
+const takes = (req: Request, how: string): boolean =>
+  (req.headers.get("accept-encoding") ?? "").split(",").some((e) => {
+    const [name, ...q] = e.split(";").map((p) => p.trim().toLowerCase());
+    return name === how && !q.some((p) => /^q=0(?:\.0*)?$/.test(p));
+  });
 /** Address → file. */
 export function listOf(dir: string, only: Map<string, string>): Map<string, string> {
   const all = new Map<string, string>();
@@ -40,7 +48,8 @@ export function listOf(dir: string, only: Map<string, string>): Map<string, stri
 }
 /**
  * `only`: address → file, besides what is in `dir` (both as they are written, not as a browser sends them). A request is looked up among the addresses there are, and no path is ever made of
- * it. `develop`: a file that was put there since is found, too.
+ * it. `develop`: a file that was put there since is found, too. A file of `only` may have itself beside it, compressed (`.br`, `.gz`).
+ * Asked for with the mark of what it has (`?v=…`) it need not be asked for again.
  */
 export function filesOf(dir: string, only: Map<string, string>, develop: boolean): (pathname: string, req: Request) => Response | null {
   const list = (): Map<string, string> => listOf(dir, only);
@@ -55,12 +64,18 @@ export function filesOf(dir: string, only: Map<string, string>, develop: boolean
     if (develop && !all.has(pathname)) all = list();
     const file = all.get(pathname);
     if (file === undefined || !statSync(file, { throwIfNoEntry: false })?.isFile()) return null;
-    const body = readFileSync(file),
-      etag = `"${createHash("sha256").update(body).digest("base64url").slice(0, 22)}"`,
+    const plain = readFileSync(file),
+      mark = markOf(plain),
+      how = only.has(pathname) ? ([["br", ".br"], ["gzip", ".gz"]] as const).filter(([, end]) => existsSync(file + end)) : [],
+      [name, end] = how.find(([name]) => takes(req, name)) ?? [],
+      body = end ? readFileSync(file + end) : plain,
+      etag = `"${mark}${name ? `-${name}` : ""}"`,
       headers = {
         "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream",
         "x-content-type-options": "nosniff",
-        "cache-control": "no-cache",
+        "cache-control": new URL(req.url).searchParams.get("v") === mark ? "public, max-age=31536000, immutable" : "no-cache",
+        ...(how.length ? { vary: "accept-encoding" } : {}),
+        ...(name ? { "content-encoding": name } : {}),
         etag,
       };
     if (req.headers.get("if-none-match") === etag) return empty(304, headers);

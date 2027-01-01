@@ -1,4 +1,5 @@
-/** `/wcs-client.js`: the page's half: `<wcs-state>` with all its add-ons, and the connection to this server. */
+/** `/wcs-client.js`: the page's half: `<wcs-state>` with its add-ons, and the connection to this server. Those for who writes the app are in `dev` only. */
+declare const DEVELOP: boolean;
 import "./plain-http.js";
 import { bootstrapState, installFeatures } from "@wcstack/state/core";
 import afterRender from "@wcstack/state/features/after-render";
@@ -19,5 +20,5 @@ import temporal from "@wcstack/state/features/temporal";
 import { installSync } from "@wcstack/sync/client";
 
 installSync();
-installFeatures([formats, diagnostics, temporal, listKeys, scopes, recursion, ssr, devtools, nativeCommands, release, forms, delegation, scriptGuard, afterRender, remote]);
+installFeatures([formats, ...(DEVELOP ? [diagnostics, devtools] : []), temporal, listKeys, scopes, recursion, ssr, nativeCommands, release, forms, delegation, scriptGuard, afterRender, remote]);
 bootstrapState();

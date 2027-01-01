@@ -208,3 +208,29 @@ describe("場所と住所", () => {
     expect(text).toMatch(/<b [^>]*>first<\/b><\/body><\/html>$/);
   });
 });
+
+describe("一つの表を、二つの一覧につなぐ", () => {
+  const ROWS = "t.list({ id: t.text(20), text: t.text(50) }, 50)",
+    tag = (list: string, how: string, more = ""): string => `<wcs-server-sqlite path="./data/app.db" table="both" ${how} ${more} data-wcs="rows: ${list}"></wcs-server-sqlite>`,
+    both = (how: string, more = ""): string =>
+      files({
+        "index.html": `<html><head></head><body><wcs-state src="./state.js" enable-ssr></wcs-state></body></html>`,
+        "state.js": `export default { $remote: { paths: ["a", "b"] }, $listKeys: { a: "id", b: "id" }, a: [], b: [] };`,
+        "access.js": ACCESS.replace(/shape:.*\n/, `shape: (t) => ({ a: ${ROWS}, b: ${ROWS} }),\n`).replace('["title", "items"]', '{ "a.*": true, "b.*": true }'),
+        "server.html": RULES.replace(' unsaved="title"', "") + tag("a", how) + tag("b", how, more),
+      }),
+    row = { id: "1", text: "x" };
+  it.each([['room-column="room"', ""], ["shared", ""], ['room-column="room"', 'poll="20"']])("片方への保存が、もう片方にも出る: %s %s", async (how, more) => {
+    const app = await start(both(how, more)),
+      p = await dial(app, "ann", "?room=red"),
+      other = await dial(app, "bob", "?room=blue");
+    await p.open();
+    await other.open();
+    expect(await p.add("a", row)).toMatchObject({ ok: true });
+    const now = async () => (await (await dial(app, "ann", "?room=red")).open()).b;
+    expect(await until(async () => (await now()).length)).toBe(true);
+    expect(await now()).toEqual([row]);
+    // (ほかの部屋には、その部屋の行ではないものを知らせない)
+    expect(other.got.length > 0).toBe(how === "shared");
+  });
+});
