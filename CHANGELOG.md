@@ -2,6 +2,13 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## 0.3.0
+
+- **What a row is, is said once, in `access.shape`.** `columns=` of `<wcs-server-sqlite>` and `<wcs-server-postgres>` may be left out, or name only the columns that need more SQL: the others are made from the shape. An app that names all its columns has the same table as before.
+- `Data<typeof access.shape>` is the type of what the pages share, for state.js. README, "Types".
+- Where `columns=` lacked a field of the shape, the server did not start. Now that column is made (`dev`), or asked for (`start`).
+- wcstack 5.6.0, for the page and the server. A value that is typed is sent once, as it is when the last write was answered, and not once for each key; `error` of `$remote.status` stays until a change at the same place is saved.
+
 ## 0.2.0
 
 - **Node.js 25 and later**: the server starts there. Their permission model keeps a process from the network unless it is told otherwise. The alpha of Node.js 27 keeps it from the environment, too (`PORT`, `DATABASE_URL`, …): that is allowed as well.

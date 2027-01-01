@@ -1,6 +1,6 @@
 import type { Query, RowChanges } from "@wcstack/state/hub";
 import { type Attrs, declare, type Here, refused, stale, type Where } from "../base.js";
-import { added, coding, type Column, columnsOf, fitting, holding, indexesOf, keysOf, type Lacking, missing, named, settle, type Spec } from "../tables.js";
+import { added, coding, type Column, filled, fitting, holding, indexesOf, keysOf, type Lacking, missing, named, settle, type Spec } from "../tables.js";
 import { columnsAt, indexesAt, isKey, type Link, Shared } from "./links.js";
 
 /** The types of `columns=`, and what a column that is there may be. */
@@ -94,7 +94,7 @@ export class Postgres extends Shared {
     const no = (why: string): never => {
       throw new Error(`<wcs-server-postgres table="${table}">: ${why}`);
     };
-    const spec = named({ table, key, columns: columnsOf(columns), indexes: indexesOf(index), room }, attrs, where, no);
+    const spec = named({ table, key, columns: filled(columns, where.fields, no), indexes: indexesOf(index), room }, attrs, where, no);
     for (const n of [table, ...spec.columns.map((c) => c.name), ...(room === undefined ? [] : [room]), ...spec.indexes.map((x) => nameOf(spec, x))]) {
       if (n.length > LONGEST) no(`"${n}" is longer than a name may be in PostgreSQL (${LONGEST})`);
       if (n === AT || n === NTH) no(`"${n}" is this tag's own`);

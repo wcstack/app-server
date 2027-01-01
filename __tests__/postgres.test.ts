@@ -26,6 +26,13 @@ const enter = async (app: App, user = "ann", query = ""): Promise<Page> => {
 const seen = async (app: App, query = ""): Promise<any[]> => (await (await dial(app, "eve", query)).open()).items;
 
 describe.skipIf(!URL_)("<wcs-server-postgres>", () => {
+  it("columns= が無ければ、列は access.shape から作られる", async () => {
+    await begin();
+    const a = await enter(await start(one({ "server.html": ONE + PG.replace(/\s*columns="[^"]*"/, "") })));
+    expect(await a.add("items", item("1", "one", true))).toMatchObject({ ok: true });
+    expect(await rows()).toEqual([item("1", "one", true)]);
+    expect((await q("SELECT column_name AS n, data_type AS t, is_nullable AS e FROM information_schema.columns WHERE table_name = 'item' AND table_schema = current_schema() ORDER BY ordinal_position")).slice(0, 3)).toEqual([{ n: "id", t: "text", e: "NO" }, { n: "text", t: "text", e: "NO" }, { n: "done", t: "boolean", e: "NO" }]);
+  });
   it("行は、ほかの人に見える前に保存される。サーバーが始まり直しても残る", async () => {
     await begin();
     const dir = one(),

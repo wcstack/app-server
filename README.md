@@ -7,7 +7,7 @@ A whole web app from four files. The page is written with [wcstack](https://gith
 <wcs-state src="./state.js"></wcs-state>
 <wcs-server-access src="./access.js"></wcs-server-access>
 
-<wcs-server-sqlite path="./data/todo.db" table="todo" columns="id text, title text, done boolean"
+<wcs-server-sqlite path="./data/todo.db" table="todo"
   data-wcs="rows: items"></wcs-server-sqlite>
 ```
 
@@ -82,7 +82,7 @@ export default {
 <!-- server.html -->
 <wcs-state src="./state.js"></wcs-state>
 <wcs-server-access src="./access.js"></wcs-server-access>
-<wcs-server-sqlite path="./data/tasks.db" table="task" columns="id text not null, title text not null, done boolean"
+<wcs-server-sqlite path="./data/tasks.db" table="task"
   data-wcs="rows: items"></wcs-server-sqlite>
 ```
 
@@ -158,7 +158,8 @@ Each one has `data-wcs`, without filters. A tag, an attribute or a path it does 
 ### `<wcs-server-sqlite>`
 
 - Rows are saved one by one, compared with the row the change was made on. If another program changed the row meanwhile, the change is made again on the row as it is now. What other programs write is noticed within `poll` ms (500).
-- `columns="id text not null, title text check(length(title) > 0), done boolean"`: what is after the type is SQL. Each field of `access.shape` needs a column that can hold it. A value the column would turn into another is refused, not saved.
+- The columns come from `access.shape`: `t.text` and `t.id` are `text`, `t.integer` is `integer`, `t.number` is `real`, `t.flag` is `boolean`, and what is not `t.maybe` is `not null`. The limits of the shape are not in the table: they are looked at before.
+- `columns="title text check(length(title) > 0)"` says it yourself, for the columns that need more: what is after the type is SQL. The fields it does not name get theirs as above. A column that no page has can be named only when all the others are, too (so a misspelt name stops the start). A value the column would turn into another is refused, not saved.
 - In an app with rooms, `room-column="board"` gives each room its own rows; `shared` gives all rooms the same.
 - `index="done; done, title"`: two indexes. The room comes before each, the key after it.
 - For a big table, name the list in `$remote.windows` and give it `t.table(…)` in `shape`: a page then has only the rows it asked for, and the table is never read whole.
@@ -188,7 +189,7 @@ With a `url-env` in `server.html`, any number of servers may run the app behind 
 
 ```html
 <wcs-server-session url-env="DATABASE_URL" table="cart_session" data-wcs="value: cart"></wcs-server-session>
-<wcs-server-postgres url-env="DATABASE_URL" table="orders" room-column="buyer" columns="id text not null, total integer not null, at integer not null"
+<wcs-server-postgres url-env="DATABASE_URL" table="orders" room-column="buyer"
   data-wcs="rows: orders"></wcs-server-postgres>
 ```
 
@@ -279,6 +280,40 @@ export default {
 All but `receive` and `routes` is [`@wcstack/sync`'s `access`](https://github.com/wcstack/wcstack/tree/main/packages/sync#readme). What has no rule cannot be written. `routes` are the app's own addresses; a request that changes something reaches them from a page of this site only, and `app.recheck()` looks at every connection again at once.
 
 **Rooms are what separates people.** Everybody in a room sees all that is shared there. What only one person may see belongs in a room of its own (`mode: "single"` with `authenticate`).
+
+## Types
+
+What a row is, is said once: in `shape` of access.js. The columns of the table come from it, and so can the types of the page. They are comments: a browser reads nothing of access.js, and nothing has to be built.
+
+```js
+// (access.js)
+/** @satisfies {import("@wcstack/app-server").AppAccess} */
+const access = {
+  shape: (t) => ({ items: t.list({ id: t.text(64), title: t.text(200), done: t.flag() }, 1000) }),
+  // …
+};
+export default access;
+```
+
+```js
+// (state.js)
+/** @typedef {import("@wcstack/app-server").Data<typeof import("./access.js").default.shape>} Shared */
+export default {
+  items: /** @type {Shared["items"]} */ ([]),
+  // …
+};
+```
+
+```bash
+npm install -D typescript@5 @types/node @wcstack/typescript @wcstack/lint
+npx tsc --noEmit --allowJs --checkJs --strict --noImplicitAny false --skipLibCheck --module nodenext --target esnext state.js access.js
+npx wcs-schema emit state.js && npx wcs-validate index.html
+```
+
+- `tsc` finds `title` misspelt in state.js, and `wcs-validate` finds it in index.html. `wcs-schema` writes what it needs into `wcstack.manifest.json`: run it again when the shape changes (`wcs-schema check` says so). It has to be 5.6 or later.
+- `@satisfies` has to stand before a `const`. Before `export default {` TypeScript passes over it and says nothing, and `Data` knows no type then.
+- A path in brackets, `this["items.*.title"]`, has no type yet.
+- [`examples/`](examples) are written this way.
 
 ## The boundary
 

@@ -7,7 +7,7 @@
 <wcs-state src="./state.js"></wcs-state>
 <wcs-server-access src="./access.js"></wcs-server-access>
 
-<wcs-server-sqlite path="./data/todo.db" table="todo" columns="id text, title text, done boolean"
+<wcs-server-sqlite path="./data/todo.db" table="todo"
   data-wcs="rows: items"></wcs-server-sqlite>
 ```
 
@@ -82,7 +82,7 @@ export default {
 <!-- server.html -->
 <wcs-state src="./state.js"></wcs-state>
 <wcs-server-access src="./access.js"></wcs-server-access>
-<wcs-server-sqlite path="./data/tasks.db" table="task" columns="id text not null, title text not null, done boolean"
+<wcs-server-sqlite path="./data/tasks.db" table="task"
   data-wcs="rows: items"></wcs-server-sqlite>
 ```
 
@@ -158,7 +158,8 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 ### `<wcs-server-sqlite>`
 
 - 行を一つずつ保存します。そのとき、変更のもとになった行と、今ある行を比べます。その間にほかのプログラムが変えていれば、今の行の上で変更をやり直します。ほかのプログラムが書いたものには、`poll` ミリ秒(500)以内に気づきます。
-- `columns="id text not null, title text check(length(title) > 0), done boolean"` の、型より後ろはSQLです。`access.shape` の項目には、それを持てる列が要ります。列に入れると別の値になるものは、保存せずに断ります。
+- 列は `access.shape` から作られます。`t.text` と `t.id` は `text`、`t.integer` は `integer`、`t.number` は `real`、`t.flag` は `boolean` になり、`t.maybe` の付かないものは `not null` です。shape の上限は表には入りません。その前に検査しているからです。
+- もっと書きたい列だけは、`columns="title text check(length(title) > 0)"` と自分で書けます。型より後ろはSQLです。書かなかった項目の列は、上のとおりに作られます。どのページにも無い列を書けるのは、ほかの列も全部書いたときだけです(書き間違えた名前では始まりません)。列に入れると別の値になるものは、保存せずに断ります。
 - 部屋のあるアプリでは、`room-column="board"` で部屋ごとの行になり、`shared` でどの部屋も同じ行になります。
 - `index="done; done, title"` は、索引が二つです。それぞれ、前に部屋、後ろにキーが付きます。
 - 大きな表では、一覧を `$remote.windows` に書き、`shape` で `t.table(…)` を使います。ページは尋ねた行だけを持ち、表の全体が読まれることはありません。
@@ -188,7 +189,7 @@ CREATE TRIGGER wcs_tell AFTER INSERT OR UPDATE OR DELETE ON orders FOR EACH STAT
 
 ```html
 <wcs-server-session url-env="DATABASE_URL" table="cart_session" data-wcs="value: cart"></wcs-server-session>
-<wcs-server-postgres url-env="DATABASE_URL" table="orders" room-column="buyer" columns="id text not null, total integer not null, at integer not null"
+<wcs-server-postgres url-env="DATABASE_URL" table="orders" room-column="buyer"
   data-wcs="rows: orders"></wcs-server-postgres>
 ```
 
@@ -279,6 +280,40 @@ export default {
 `receive` と `routes` のほかは、[`@wcstack/sync` の `access`](https://github.com/wcstack/wcstack/tree/main/packages/sync#readme) です。規則の無いものは書き換えられません。`routes` はアプリ自身の住所です。何かを変えるリクエストは、このサイトのページからのものだけが届きます。`app.recheck()` は、すべての接続をその場で確かめ直します。
 
 **人を分けるのは部屋です。** 部屋にいる人には、そこで共有しているものがすべて見えます。一人にだけ見せたいものは、その人だけの部屋に置いてください(`mode: "single"` と `authenticate`)。
+
+## 型
+
+行の形を書くのは、access.js の `shape` の一か所だけです。表の列はそこから作られ、ページの側の型もそこから取り出せます。型はコメントに書くので、ブラウザは access.js を読まず、ビルドも要りません。
+
+```js
+// (access.js)
+/** @satisfies {import("@wcstack/app-server").AppAccess} */
+const access = {
+  shape: (t) => ({ items: t.list({ id: t.text(64), title: t.text(200), done: t.flag() }, 1000) }),
+  // …
+};
+export default access;
+```
+
+```js
+// (state.js)
+/** @typedef {import("@wcstack/app-server").Data<typeof import("./access.js").default.shape>} Shared */
+export default {
+  items: /** @type {Shared["items"]} */ ([]),
+  // …
+};
+```
+
+```bash
+npm install -D typescript@5 @types/node @wcstack/typescript @wcstack/lint
+npx tsc --noEmit --allowJs --checkJs --strict --noImplicitAny false --skipLibCheck --module nodenext --target esnext state.js access.js
+npx wcs-schema emit state.js && npx wcs-validate index.html
+```
+
+- `title` の書き間違いは、state.js では `tsc` が、index.html では `wcs-validate` が見つけます。`wcs-validate` が使う `wcstack.manifest.json` は、`wcs-schema` が書きます。shape を変えたら作り直してください(`wcs-schema check` が教えます)。`@wcstack/typescript` は5.6以降が要ります。
+- `@satisfies` は `const` の前に書きます。`export default {` の前に書くと、TypeScriptは何も言わずに読み飛ばし、`Data` の型が分からなくなります。
+- `this["items.*.title"]` のような、角かっこの中のパスには、まだ型が付きません。
+- [`examples/`](examples) は、この書き方です。
 
 ## サーバーとの境界
 

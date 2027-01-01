@@ -42,13 +42,31 @@ export function named(spec: Spec, { shared }: Attrs, where: Where, no: (why: str
   if (room !== undefined && spec.columns.some((c) => c.name === room)) no(`"${room}" is the room's: not in columns=`);
   return spec;
 }
+/** The column that holds what access.shape says of a field. (Without its limits: they are looked at before, and a table is never made anew for one.) */
+const TYPE: Record<string, string> = { text: "text", "integer,text": "text", integer: "integer", number: "real", "integer,number": "real", flag: "boolean" };
+/** `columns=`, and a column for each field of the shape that it does not name. */
+export function filled(text: string, fields: Map<string, Field>, no: (why: string) => never): Column[] {
+  const said = text.trim() ? columnsOf(text) : [],
+    rest = [...fields].filter(([name]) => !said.some((c) => c.name === name)),
+    other = said.find((c) => !fields.has(c.name));
+  // (`titel text`: a column that no page has, beside one that is made for "title")
+  if (rest.length && other) no(`columns= has "${other.name}", which access.shape has not, and lacks "${rest[0]![0]}": name all, or only what the shape has`);
+  return [
+    ...said,
+    ...rest.map(([name, { kinds, maybe }]) => {
+      if (kinds.includes("other")) no(`"${name}" is a list or an object: no column holds one`);
+      const type = TYPE[[...kinds].sort().join()] ?? no(`"${name}" is ${kinds.join(" or ")}: say in columns= what holds it`),
+        flag = type === "boolean";
+      return { name, type, rest: maybe ? "" : flag ? "not null default false" : "not null", flag };
+    }),
+  ];
+}
 /** What a column gives back as it got it. (Of a type that is not here, nothing is known: what is written is read again anyway.) */
 const HOLDS: Record<string, string[]> = { text: ["text"], integer: ["integer", "number"], real: ["integer", "number"], boolean: ["flag"] };
-/** Each field that the pages have needs a column that can hold it: they would be told that it is saved. */
+/** Each field that the pages have has a column (`filled`), and that one has to hold it: they would be told that it is saved. */
 export function holding({ columns }: Spec, fields: Map<string, Field>, no: (why: string) => never): void {
   for (const [name, { kinds }] of fields) {
-    const c = columns.find((x) => x.name === name);
-    if (!c) return no(`columns= has no "${name}", which access.shape has: it would not be kept`);
+    const c = columns.find((x) => x.name === name)!;
     const holds = HOLDS[kind(c.type)];
     if (kinds.includes("other")) no(`"${name}" is a list or an object: no column holds one`);
     if (holds ? !kinds.some((k) => holds.includes(k)) : kinds.includes("flag")) no(`"${name}" is ${c.type}, and access.shape says ${kinds.join(" or ")}${kinds.includes("flag") ? ": boolean" : ""}`);

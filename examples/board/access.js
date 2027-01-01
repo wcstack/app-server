@@ -12,7 +12,8 @@ const redirect = (location, cookie) => new Response(null, { status: 303, headers
 const mine = ({ user, row }) => row.owner === user.id || "This is somebody else's";
 const admin = ({ user }) => user.role === "admin" || "Only an admin may do this";
 
-export default {
+/** @satisfies {import("@wcstack/app-server").AppAccess} */
+const access = {
   // who: the page's request and the connection's go through the same function
   authenticate: (req) => {
     const id = sessions.get(keyOf(req));
@@ -20,7 +21,7 @@ export default {
   },
   // where, and as what: everyone on a board sees all of it
   room: (user, params) => {
-    const name = params.get("board") ?? Object.keys(boards).find((b) => Object.hasOwn(boards[b], user.id));
+    const name = params.get("board") ?? Object.keys(boards).find((b) => Object.hasOwn(boards[b], user.id)) ?? "";
     const board = Object.hasOwn(boards, name) && boards[name];
     return board && Object.hasOwn(board, user.id) ? { name, user: { ...user, role: board[user.id] } } : null;
   },
@@ -49,7 +50,7 @@ export default {
   // the app's own addresses
   routes: {
     "/sign-in": async (req) => {
-      const name = req.method === "POST" && (await req.formData()).get("name");
+      const name = req.method === "POST" ? String((await req.formData()).get("name")) : "";
       if (!people.has(name)) return new Response("Nobody of this name", { status: 403 });
       const key = randomBytes(32).toString("base64url");
       sessions.set(key, name);
@@ -64,3 +65,5 @@ export default {
     },
   },
 };
+
+export default access;

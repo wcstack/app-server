@@ -1,13 +1,15 @@
 // The page's state, and the server's: both run this file.
+// (the types come from `shape` of access.js. A browser does not read this line: it is a comment)
+/** @typedef {import("@wcstack/app-server").Data<typeof import("./access.js").default.shape>} Shared */
 export default {
   $remote: { paths: ["products", "cart", "orders"], status: "sync" },
   $listKeys: { products: "id", "cart.items": "id", orders: "id" },
-  products: [],
-  cart: { items: [], discount: 0 },
-  orders: [],
+  products: /** @type {Shared["products"]} */ ([]),
+  cart: /** @type {Shared["cart"]} */ ({ items: [], discount: 0 }),
+  orders: /** @type {Shared["orders"]} */ ([]),
   // (the server's alone)
   coupon: null,
-  sync: null,
+  sync: /** @type {any} */ (null),
   code: "",
   problem: "",
   get "cart.items.*.product"() {
@@ -41,7 +43,7 @@ export default {
     this.problem = "";
     try {
       await this.$remoteCall(...what);
-    } catch (e) {
+    } catch (/** @type {any} */ e) {
       this.problem = e.message;
     }
   },

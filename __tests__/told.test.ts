@@ -19,7 +19,7 @@ const why = (more: Files): Promise<string> => fails(() => start(files(more))),
 
 describe("列と、形（access.shape）", () => {
   it("形にある項目に、持てる列が無ければ始まらない", async () => {
-    expect(await why(shaped("{ id: t.text(20), done: t.flag() }", "id text"))).toMatch(/columns= has no "done"/);
+    expect(await why(shaped("{ id: t.text(20), done: t.flag() }", "id text, dnoe boolean"))).toMatch(/has "dnoe", which access.shape has not, and lacks "done"/);
     expect(await why(shaped("{ id: t.text(20), n: t.integer() }", "id text, n text"))).toMatch(/"n" is text, and access.shape says integer/);
     expect(await why(shaped("{ id: t.text(20), done: t.flag() }", "id text, done integer"))).toMatch(/says flag: boolean/);
     expect(await why(shaped("{ id: t.text(20), done: t.flag() }", "id text, done bit"))).toMatch(/says flag: boolean/);
