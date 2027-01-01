@@ -14,10 +14,11 @@ export default defineState({
   sync: /** @type {any} */ (null),
   draft: "",
   problem: "",
-  // (read once: to go to another board is to load the page again)
-  search: globalThis.location?.search,
   get me() {
     return this.sync?.user?.id ?? null;
+  },
+  get board() {
+    return this.sync?.user?.board ?? "";
   },
   // for the page's convenience only: the server decides
   get isAdmin() {
@@ -27,10 +28,10 @@ export default defineState({
   get "cards.*.fixed"() {
     return this["cards.*.owner"] !== this.me;
   },
-  // (the board is in the address of the page, and has to be in the address of a file. The server that draws the page has no address of its own: it finds this one in `sync.search`)
+  // (`at`: where what belongs to this room is, `/rooms/board/red`)
   /** @returns {string} */
   get "files.*.url"() {
-    return `/files/${this["files.*.id"]}${this.search ?? this.sync?.search ?? ""}`;
+    return `${this.sync?.user?.at}/files/${this["files.*.id"]}`;
   },
   add() {
     const title = this.draft.trim();
@@ -48,7 +49,7 @@ export default defineState({
     const form = new FormData();
     for (const f of event.target.files) form.append("file", f);
     event.target.value = "";
-    const answer = await fetch(`/files${this.search}`, { method: "POST", body: form });
+    const answer = await fetch(`${this.sync.user.at}/files`, { method: "POST", body: form });
     this.problem = answer.ok ? "" : await answer.text();
   },
   async clear() {

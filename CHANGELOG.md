@@ -2,6 +2,16 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## 0.4.0
+
+- **Pages and rooms of their own: `pages/`, `rooms/` and app.js.** A page is a directory of `pages/` (`boards/[board]/index.html`), a kind of room one of `rooms/` with its own state.js, server.html and access.js, and a page says which room it shows: `<wcs-state src="/rooms/board/state.js" room="{board}">`. README, "More pages, more rooms". An app of four files runs as before.
+- On Node.js, Deno, Bun and Cloudflare Workers. There each room of each kind is a Durable Object.
+- `pages/404.html`, and 308 for an address with a `/` too many.
+- **How fast a page may write has a limit now**: 50 messages a second for a connection, 200 for a user. What is faster waits. `rate` and `user-rate` of `<wcs-server-access>` change it.
+- Two paths of server.html that are one place for some room are found also when one of them has `..` in it.
+- Types: `SiteAccess` for app.js, `RoomAccess` for the access.js of a room.
+- `examples/board` is two pages, and who is signed in is in a signed cookie (`SESSION_SECRET`): it runs at Cloudflare as it is.
+
 ## 0.3.2
 
 - **One SQLite table with `room-column`, bound to two lists: what was saved in one now reaches the other.** The other one stayed as it was, until something else wrote to the table or the room was opened anew. (`shared` tables, and PostgreSQL, were right.)

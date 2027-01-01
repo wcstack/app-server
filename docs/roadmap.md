@@ -42,14 +42,14 @@ public/
 
 **Done when:** the test that reproduces 1 passes, and a page of `start` gets about 64 KB of script (gzip), not 232 KB.
 
-### 0.4 Pages apart from rooms
+### 0.4 Pages apart from rooms (done)
 
 - `pages/` and `rooms/`. What a path names (`[board]`) reaches `room()` and the drawing.
 - **A page enters one room at most**, and its state is that room's `state.js`. A state of the page's own on top of a room's is two states on one page, and needs what 0.5 makes.
 - One hub for each (kind of room, name). The address of the connection names the room too, and does not depend on the page's query.
 - 404, redirects, all pages and rooms checked at the start. Two kinds of room that use one table without `shared` stop it.
 - A limit on writes, for each connection and each user.
-- The sign-in of `examples/board` becomes a signed cookie (as it is, it works neither at Cloudflare nor on several servers).
+- The sign-in of `examples/board` becomes a signed cookie (as it was, it worked neither at Cloudflare nor on several servers).
 
 **Done when:** `examples/board` is two pages, a list and one board, and one room opened from different pages is in sync, on Node.js and in `wrangler dev`. The three examples of 0.3 run unchanged.
 

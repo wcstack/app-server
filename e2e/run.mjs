@@ -24,6 +24,7 @@ const until = async (what, f, ms = 10_000) => {
     if (Date.now() > end) throw new Error(`not in time: ${what}`);
   }
 };
+const SESSION_SECRET = "only for the test, and long enough";
 let port = +(process.env.PORT ?? 4300);
 
 /** One example, in a directory of its own, on one runtime. */
@@ -122,7 +123,7 @@ function sending(server) {
   const answer = (async () => {
     const cookie = (await fetch(`${server.at}/sign-in`, { method: "POST", redirect: "manual", body: new URLSearchParams({ name: "ann" }), headers: { origin: server.at } })).headers.get("set-cookie").split(";")[0];
     return new Promise((done, no) => {
-      const req = http.request(`${server.at}/files`, { method: "POST", headers: { cookie, origin: server.at, "content-type": "multipart/form-data; boundary=x", "content-length": all.length } }, (res) => done(res.resume().statusCode));
+      const req = http.request(`${server.at}/rooms/board/red/files`, { method: "POST", headers: { cookie, origin: server.at, "content-type": "multipart/form-data; boundary=x", "content-length": all.length } }, (res) => done(res.resume().statusCode));
       req.on("error", no);
       req.write(all.subarray(0, 50));
       setTimeout(ok, 200);
@@ -181,6 +182,10 @@ const apps = {
       await p.page.fill("[name=name]", name);
       await p.page.click("button");
       await p.live();
+      // (what only they may see, and their boards)
+      await p.page.locator("#boards a").click();
+      await p.page.waitForURL(/\/boards\/\w+$/);
+      await p.live();
       return p;
     };
     const ann = await enter("ann"),
@@ -203,15 +208,16 @@ const apps = {
     const href = await ann.page.locator("#files a").getAttribute("href"),
       read = await ann.context.request.get(server.at + href);
     assert.equal(await read.text(), "hello");
-    assert.equal((await cho.context.request.get(server.at + href.split("?")[0])).status(), 404);
+    assert.equal((await cho.context.request.get(server.at + href)).status(), 403);
     // the board is in the address: so it is in a file's, as the server draws it, and once the page is live
     for (const javaScriptEnabled of [false, true]) {
       const there = await person(server, "/sign-in.html", await browser.newContext({ javaScriptEnabled }));
       await there.page.fill("[name=name]", "ann");
       await there.page.click("button");
-      await there.page.goto(`${server.at}/?board=red`);
+      await there.page.goto(`${server.at}/boards/red?from=here`);
       if (javaScriptEnabled) await there.live();
-      assert.equal(await there.page.locator("#files a").getAttribute("href"), `${href}?board=red`);
+      assert.equal(await there.page.locator("#files a").getAttribute("href"), href);
+      assert.equal(await there.page.locator("#name").textContent(), "red");
       assert.deepEqual(there.wrong, []);
     }
     await bob.page.setInputFiles("#file", { name: "x.png", mimeType: "image/png", buffer: Buffer.from("not one") });
@@ -220,6 +226,21 @@ const apps = {
     await until("no file", async () => !(await bob.page.locator("#files li").count()));
     // the other board has nothing of it
     assert.equal(await cho.page.locator("#cards li").count(), 0);
+    const no = await cho.context.request.get(`${server.at}/boards/red`);
+    assert.equal(no.status(), 403);
+    // the memo is the user's own, on each page they have open
+    await bob.page.goto(server.at);
+    await bob.live();
+    const second = await person(server, "/", bob.context);
+    await second.live();
+    await bob.page.fill("#memo", "for bob");
+    await bob.page.locator("#memo").blur();
+    await until("the memo", async () => (await values(second.page, "#memo"))[0] === "for bob");
+    await cho.page.goto(server.at);
+    assert.equal((await values(cho.page, "#memo"))[0], "");
+    const missing = await cho.context.request.get(`${server.at}/boards`);
+    assert.equal(missing.status(), 404);
+    assert.match(await missing.text(), /There is no such page/);
     await ann.page.click("form button");
     await ann.page.waitForURL(/sign-in\.html$/);
     return [ann, bob, cho].flatMap((p) => p.wrong).filter((w) => !/status of 415/.test(w));
@@ -274,7 +295,7 @@ async function database(name) {
   };
 }
 const change = (dir, ...pairs) => {
-  const file = Array.isArray(dir) ? join(...dir) : join(dir, "server.html");
+  const file = join(dir, "server.html");
   let html = readFileSync(file, "utf8");
   for (const [from, to] of pairs) {
     assert.ok(html.includes(from), from);
@@ -285,10 +306,10 @@ const change = (dir, ...pairs) => {
 /** The board with its list of files in PostgreSQL, and the files in a bucket. */
 async function bucket(runtime) {
   const { url, end } = await database(`e2e_${process.pid}_${runtime}`),
-    server = new Server(runtime, "board", { DATABASE_URL: url, FILES_BUCKET: `s3://bucket/e2e/${process.pid}/${runtime}?region=us-east-1&endpoint=${process.env.S3_AT}` }, "bucket"),
+    server = new Server(runtime, "board", { SESSION_SECRET, DATABASE_URL: url, FILES_BUCKET: `s3://bucket/e2e/${process.pid}/${runtime}?region=us-east-1&endpoint=${process.env.S3_AT}` }, "bucket"),
     from = Date.now();
   try {
-    change(server.dir, ['src="./access.js"', 'src="./access.js" instances="one"'], ['path="./data/{room}/files"', 'bucket-env="FILES_BUCKET" url-env="DATABASE_URL" table="file"']);
+    change(join(server.dir, "rooms/board"), ['src="./access.js"', 'src="./access.js" instances="one"'], ['path="./data/{room}/files"', 'bucket-env="FILES_BUCKET" url-env="DATABASE_URL" table="file"']);
     assert.deepEqual(await apps.board(server), []);
     assert.equal(await server.stop(), 0);
     assert.doesNotMatch(server.said, /Error|postgres(ql)?:|s3:/);
@@ -354,20 +375,11 @@ async function many() {
 }
 /** The three as Workers. */
 async function cloud(name) {
-  const env = { todo: { TODO_HOOK_TOKEN: "T0KEN" }, cart: { COUPON: "S3CRET-COUPON", QUIET: "1000" }, board: {} }[name],
+  const env = { todo: { TODO_HOOK_TOKEN: "T0KEN" }, cart: { COUPON: "S3CRET-COUPON", QUIET: "1000" }, board: { SESSION_SECRET } }[name],
     server = new Cloud(name, env),
     from = Date.now();
   try {
-    if (name === "board") {
-      change(server.dir, ['path="./data/{room}/files"', 'bucket-env="FILES"']);
-      // (the Worker and the rooms are not one process: who is signed in is in the cookie, signed)
-      change(
-        [server.dir, "access.js"],
-        ['import { randomBytes } from "node:crypto";', 'import { createHmac } from "node:crypto";'],
-        ["const sessions = new Map();", `const signed = (name) => \`\${name}-\${createHmac("sha256", "of the test").update(name).digest("base64url")}\`;\nconst sessions = { get: (key) => (key && signed(key.split("-")[0]) === key ? key.split("-")[0] : undefined), set() {}, delete() {} };`],
-        ['randomBytes(32).toString("base64url")', "signed(name)"],
-      );
-    }
+    if (name === "board") change(join(server.dir, "rooms/board"), ['path="./data/{room}/files"', 'bucket-env="FILES"']);
     assert.deepEqual(await apps[name](server), []);
     if (name === "cart") await asleep(server);
     await server.stop();
@@ -432,7 +444,7 @@ async function clock() {
   }
 }
 const one = async (runtime, name) => {
-  const server = new Server(runtime, name, { TODO_HOOK_TOKEN: "T0KEN", COUPON: "S3CRET-COUPON" }),
+  const server = new Server(runtime, name, { TODO_HOOK_TOKEN: "T0KEN", COUPON: "S3CRET-COUPON", SESSION_SECRET }),
     from = Date.now();
   try {
     assert.deepEqual(await apps[name](server), []);

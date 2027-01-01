@@ -23,6 +23,9 @@ export type AppAccess = SyncAccess & {
   /** Path → function. */
   routes?: Record<string, Route>;
 };
+type Kept<A> = A extends { authenticate?: infer F } ? Omit<A, "authenticate"> & { authenticate?: F | (A extends { mode: "single" } ? false : never) } : never;
+/** The default export of access.js in rooms/…: the same without `routes`. Who a request is from is said by app.js; `authenticate: false` with `mode: "single"`: a state for each browser. */
+export type RoomAccess = Kept<SyncAccess> & Pick<AppAccess, "receive">;
 /** The default export of app.js, in an app with pages/ and rooms/: what holds for all of them. */
 export interface SiteAccess {
   /** Who a request is from. An `authenticate` of a room's own access.js takes its place there. */
