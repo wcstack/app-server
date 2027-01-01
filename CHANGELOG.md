@@ -2,6 +2,13 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## 0.3.2
+
+- **One SQLite table with `room-column`, bound to two lists: what was saved in one now reaches the other.** The other one stayed as it was, until something else wrote to the table or the room was opened anew. (`shared` tables, and PostgreSQL, were right.)
+- `/wcs-client.js` of `start` and `worker` is without the add-ons that only help to write an app (diagnostics, devtools): 180 KB, not 233. An error there is a number and the text it is about; `dev` says it at length.
+- `/wcs-client.js` is sent compressed: 56 KB with Brotli, 64 KB with gzip. `start` asks for it in `index.html` with a mark of its content (`?v=…`), and a browser keeps that one until the version changes.
+- The [roadmap](https://github.com/wcstack/app-server/blob/main/docs/roadmap.md) to 1.0.
+
 ## 0.3.1
 
 - **`this` in state.js has types, and so have its paths in brackets** (`this["items.*.title"]`): `defineState` is exported as a type, and state.js writes the function itself, in one line, because it can import nothing. README, "Types".

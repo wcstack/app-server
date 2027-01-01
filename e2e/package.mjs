@@ -62,7 +62,16 @@ try {
   });
   assert(existsSync(join(dir, "data/tasks.db")));
   await served("start", async () => {
-    assert.match(await (await fetch(site)).text(), /Milk/);
+    const html = await (await fetch(site)).text(),
+      script = await fetch(new URL(/src="(\/wcs-client\.js\?v=[^"]+)"/.exec(html)[1], site), { headers: { "accept-encoding": "gzip, br" } });
+    assert.match(html, /Milk/);
+    assert.deepEqual([script.headers.get("content-encoding"), /immutable/.test(script.headers.get("cache-control"))], ["br", true]);
+    // (compressed it is still the script: the page works with it)
+    const page = await browser.newPage();
+    await page.goto(site);
+    await page.getByLabel("New task").fill("Eggs");
+    await page.getByRole("button").click();
+    await page.getByText("Eggs").waitFor();
   });
   // over plain HTTP the browser gives a page less (no `crypto.randomUUID`)
   const plain = `http://plain.test:${PORT}`;

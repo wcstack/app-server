@@ -46,7 +46,7 @@ export function ofRoom(storage: any): RoomDatabases {
       let c = all.get(key);
       if (!c) {
         const live = new Set<any>();
-        all.set(key, (c = { ...make(db), db, live, leave: (m) => void live.delete(m) }));
+        all.set(key, (c = { ...make(db), db, live, near: () => [...all.values()].flatMap((o) => [...o.live]), leave: (m) => void live.delete(m) }));
       }
       c.live.add(member);
       return c;

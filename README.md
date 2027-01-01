@@ -117,7 +117,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ## Commands
 
 ```
-wcs-app-server dev [dir]     for writing the app: a missing table or column is made
+wcs-app-server dev [dir]     for writing the app: a missing table or column is made, and the page says what is wrong in it at length
 wcs-app-server start [dir]   for its users: a table is never changed
 wcs-app-server sql [dir]     prints the SQL that the tables still need
 wcs-app-server worker [dir]  makes the program for Cloudflare Workers
@@ -369,7 +369,7 @@ Each room becomes a [Durable Object](https://developers.cloudflare.com/durable-o
 ## What it does not do
 
 - **One page.** The server draws `index.html` at `/` and nowhere else: `/items/3` is 404, and `/wcs-client.js` has no router. What is after the `?` reaches the page, `room` and the drawing (`/?board=home`). Other pages are files in `public/`, or `routes` of your own.
-- **Compress.** `/wcs-client.js` is 232 KB as it is sent, and 83 KB with gzip. All of `<wcs-state>`'s add-ons are in it, those for development (diagnostics, devtools) too. Put a proxy or a CDN that compresses in front. (It is asked for again each time and answered with 304 while it is the same.)
+- **Compress pages, `state.js`, or what is in `public/`.** Put a proxy or a CDN that compresses in front. `/wcs-client.js` is sent compressed (56 KB with Brotli, 64 KB with gzip, 180 KB as it is). In the address that `index.html` asks for it with, `start` puts a mark of its content (`?v=…`), so a browser does not ask again until there is another version. On Cloudflare Workers there is no mark, and Cloudflare in front of it compresses.
 - **Limit how often a page writes.** [`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync#what-it-does-not-do) leaves that to the server around it, and this server has no such limit either. The changes of a room are done one after another, so one connection that writes without a pause makes the others in that room wait. With `authenticate: () => ({ user: { id: "guest" } })` that can be anybody. A proxy can limit new connections, not what is said on one.
 - **Limit the memory of `mode: "single"`.** Each visitor who has changed something has a state of their own in memory, about 100 KB in `examples/cart`, for 30 minutes after they have left. There may be 10,000 at once, so count on up to 1 GB. No setting changes either number yet.
 - One server for each `data/`. Two may overlap while one replaces the other.

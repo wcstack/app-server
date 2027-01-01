@@ -34,7 +34,7 @@ public/
 
 ## Steps
 
-### 0.3.2 Mend the ground
+### 0.3.2 Mend the ground (done)
 
 - A SQLite table with a room column tells the others of the same room on the same connection what was saved. It does not today, so of two lists bound to one table one stays old ("What was tried", 1).
 - `/wcs-client.js` as `start` serves it has no devtools and no diagnostics (`dev` keeps them).

@@ -21,6 +21,8 @@ export interface Member {
 export interface Joined<Q> {
   db: Database;
   live: Set<Member>;
+  /** Who would not notice by themselves what one of them writes. */
+  near(): Iterable<Member>;
   own: Q;
   leave(member: Member): void;
 }

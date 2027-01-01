@@ -117,7 +117,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ## コマンド
 
 ```
-wcs-app-server dev [dir]     作るとき: 足りない表や列を作る
+wcs-app-server dev [dir]     作るとき: 足りない表や列を作る。ページの間違いを詳しく言う
 wcs-app-server start [dir]   使ってもらうとき: 表は変えない
 wcs-app-server sql [dir]     表にまだ要るSQLを表示する
 wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
@@ -369,7 +369,7 @@ npx wrangler deploy                  # 先に、サイトの住所を wrangler.j
 ## しないこと
 
 - **ページは一枚だけです。** サーバーが描くのは、`/` の `index.html` だけです。`/items/3` は404になり、`/wcs-client.js` にルーターは入っていません。`?` より後ろは、ページにも、`room` にも、サーバーが描くときにも届きます(`/?board=home`)。ほかのページは、`public/` のファイルか、自分で書く `routes` にします。
-- **圧縮しません。** `/wcs-client.js` は232KBのまま届きます。gzipなら83KBです。`<wcs-state>` のアドオンがすべて入っていて、開発用のもの(diagnosticsとdevtools)も含みます。圧縮するプロキシかCDNを前に置いてください(二度目からは確かめるだけで、同じなら304を返します)。
+- **ページ、`state.js`、`public/` のファイルは圧縮しません。** 圧縮するプロキシかCDNを前に置いてください。`/wcs-client.js` は圧縮して届けます(Brotliで56KB、gzipで64KB。そのままなら180KB)。`index.html` が頼む住所には `start` が中身の印(`?v=…`)を付けるので、ブラウザーは版が変わるまで尋ね直しません。Cloudflare Workersでは印は付かず、圧縮は手前のCloudflareがします。
 - **書き込みの頻度を制限しません。** [`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync#what-it-does-not-do) はそれをまわりのサーバーに任せていますが、このサーバーにも制限はありません。部屋の変更は一つずつ順に行うので、休みなく書き続ける接続が一つあると、同じ部屋のほかの人は待たされます。`authenticate: () => ({ user: { id: "guest" } })` なら、だれにでもできます。プロキシで制限できるのは新しい接続の数で、つながったあとの書き込みではありません。
 - **`mode: "single"` のメモリーを制限しません。** 何かを変えた訪問者は、それぞれ自分の状態をメモリーに持ちます。`examples/cart` では一人あたり約100KBで、いなくなってから30分残ります。同時に1万人分までなので、最大で約1GBを見込んでください。どちらの数も、まだ設定では変えられません。
 - 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。
