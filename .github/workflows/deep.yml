@@ -1,0 +1,114 @@
+name: Deep checks
+
+# Once a week on main: the exhaustive tests deeper than a pull request runs them, the property tests with new inputs, and everything on the
+# newest Node.js, Bun, Deno and browser (docs/testing.md). A failure opens an issue, or adds a comment to the one that is open.
+on:
+  schedule:
+    - cron: "17 19 * * 6" # Sunday 04:17 in Japan
+  workflow_dispatch:
+  # (a change to this workflow runs it)
+  pull_request:
+    branches: [main]
+    paths: [".github/workflows/deep.yml"]
+
+permissions:
+  contents: read
+
+env:
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+
+jobs:
+  exhaustive:
+    name: ${{ matrix.file }} (${{ matrix.depth }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { file: kept, depth: 4 }
+          - { file: rooms, depth: 5 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: npx vitest run __tests__/${{ matrix.file }}.exhaustive.test.ts
+        env:
+          DEPTH: ${{ matrix.depth }}
+
+  property:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      # The first failure stops it; its log has the seed and the shortest input that fails.
+      - name: Run them again and again with new inputs
+        env:
+          FRESH: "1"
+          LONG: ${{ github.event_name == 'pull_request' && 60 || 600 }}
+        run: |
+          set -euo pipefail
+          runs=0
+          while [ "$SECONDS" -lt "$LONG" ]; do
+            npx vitest run property > "$RUNNER_TEMP/run.log" 2>&1 || { cat "$RUNNER_TEMP/run.log"; exit 1; }
+            runs=$((runs + 1))
+          done
+          echo "property tests: $runs runs, no failure" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  newest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: latest # an alpha of the next one, for half of the year: what breaks there is known early
+      - uses: oven-sh/setup-bun@v2
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      # (for this run only: its browser is ahead of the pinned one)
+      - run: npm install --no-save playwright@latest && npx playwright install --with-deps chromium
+      - run: echo "node $(node --version), bun $(bun --version), $(deno --version | head -1), playwright $(npx playwright --version)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: npm test
+      - run: npm run build
+      - run: npm run test:package
+      - run: npm run test:e2e
+        env:
+          RUNTIMES: node,bun,deno
+
+  report:
+    needs: [exhaustive, property, newest]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "Deep checks: the weekly run failed"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body="$RUN at $GITHUB_SHA. The failed job's log has the shortest sequence that breaks a law, or the seed and the input of a property test. Pin it as a test with the fix."
+          open=$(gh issue list --state open --limit 200 --json number,title --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi

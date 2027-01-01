@@ -22,6 +22,13 @@ export function originsOf(text: string | undefined, host: string, port: number):
     throw new Error("ORIGINS is needed: the site's own address, as a browser shows it (ORIGINS=https://shop.example)");
   return [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
 }
+/** What there is to say of addresses that are neither https nor this machine; null: nothing. */
+export function plainOf(origins: readonly string[]): string | null {
+  const plain = origins.filter((o) => /^http:\/\/(?!(?:localhost|[\w.-]+\.localhost|127(?:\.\d+){3}|\[::1\])(?::|$))/.test(o));
+  return plain.length
+    ? `ORIGINS: ${plain.join(", ")}: over plain HTTP whoever is in between can read and change all that is sent, who is signed in too, and a browser keeps some of what it can do from the page (the clipboard, the camera, …). Use https outside a network you trust`
+    : null;
+}
 /** (nothing else of the app's directory is sent) */
 export function sentOf(dir: string, state: string, client = fileURLToPath(new URL("./client.js", import.meta.url))): Map<string, string> {
   const file = join(dir, state),

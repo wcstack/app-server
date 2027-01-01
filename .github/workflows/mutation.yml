@@ -1,0 +1,85 @@
+name: Mutation (observe)
+
+# Each line of src that a pull request changes is broken a little, and a change that no test notices is said on the diff and in the job's
+# summary (docs/testing.md). Coverage says that a test ran the line, not that it looked at what the line did. A finding never fails the pull
+# request: some are gaps in the tests, and some change nothing that a test could see.
+on:
+  pull_request:
+    branches: [main]
+    # (a change to this workflow runs it, over one small file)
+    paths: ["src/**", ".github/workflows/mutation.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # what mutator needs
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      # For this job only: mutator is in no lockfile, and needs Vitest 4.1.11 or a later 4.1. (Not npx: from its cache Vite does not load
+      # mutator's setup file. --force: coverage stays at the lockfile's version, and is not used here.)
+      - run: npm install --no-save --force @mizchi/mutator@0.5.15 vitest@4.1.11
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      # what the earlier pushes found: only what has changed since is run again
+      - uses: actions/cache@v4
+        with:
+          path: .mutator
+          key: mutator-${{ github.event.pull_request.number }}-${{ github.sha }}
+          restore-keys: mutator-${{ github.event.pull_request.number }}-
+      # Left out: what only e2e/ runs, as in vitest.config.ts, and the buckets, whose tests need the storages that ci.yml starts.
+      - name: Run mutator on the changed lines
+        id: mutator
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" HEAD -- src; then target=(--include src/components/signed.ts); else target=(--since "$BASE_SHA"); fi
+          node_modules/.bin/mutator "${target[@]}" --concurrency 4 --time-budget 600 \
+            --exclude src/client.ts --exclude src/plain-http.ts --exclude src/cli.ts --exclude src/serve.ts --exclude src/exports.ts \
+            --exclude src/harden.ts --exclude src/hardened.ts --exclude 'src/hosts/**' \
+            --exclude src/components/buckets.ts \
+            | tee "$RUNNER_TEMP/mutation.txt"
+      # (mutator's own list stops at 20 of a kind, and GitHub shows ten warnings of a step: here are all of them)
+      - name: Job summary
+        if: ${{ !cancelled() }}
+        env:
+          OUTCOME: ${{ steps.mutator.outcome }}
+        run: |
+          {
+            echo '### Mutation'
+            echo
+            echo '```'
+            sed -n '/^mutants:/,$p' "$RUNNER_TEMP/mutation.txt" | grep -v '^::' || echo 'no result (see the log)'
+            sed -nE 's/^::[a-z]+ file=([^,]+),line=([0-9]+),col=([0-9]+),.*,title=([^:]+)::(.*) \((.*; )?if equivalent: mutator accept ([^ ]+) --reason.*/gap \7 \1:\2:\3 [\4] \5/p' "$RUNNER_TEMP/mutation.txt"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          # (said, for the step above cannot fail the job)
+          if [ "$OUTCOME" != success ]; then echo "::warning title=Mutation::mutator did not finish ($OUTCOME): see its log"; fi

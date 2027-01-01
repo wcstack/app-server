@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
+        node: [22, 24, 26]
     services: &postgres
       postgres:
         image: postgres:16
@@ -94,13 +94,18 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [24]
+        # (what the command starts Node.js with depends on its version)
+        include:
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
       - run: npm ci
       - run: npx playwright install chromium
       - run: npm run build
@@ -108,3 +113,7 @@ jobs:
       # (the rest of the tests, where the disk is another; Linux has them above)
       - if: matrix.os != 'ubuntu-latest'
         run: npm test
+        # (each world writes through to the disk, which is slow there: a few of them, for what is different is how files behave)
+        env:
+          DEPTH: "1"
+          SHARE: "0.1"

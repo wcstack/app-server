@@ -110,10 +110,13 @@ export class End extends EventTarget {
     this.dispatchEvent(Object.assign(new Event("close"), { code }));
   }
 }
+let pages = 0;
 /** つながったページ。 */
 export class Page {
   readonly got: any[] = [];
   private seq = 0;
+  /** (as the real one has: a server does nothing twice that one page has numbered the same) */
+  private readonly name = `page-${++pages}`;
   private readonly proxy: any;
   constructor(readonly end = new End()) {
     if (!end.other) (end.other = new End()).other = end;
@@ -128,10 +131,10 @@ export class Page {
     return this.proxy.invoke(name, ...args);
   }
   async open(): Promise<any> {
-    return (await this.call("open", "page", null)).state;
+    return (await this.call("open", this.name, null)).state;
   }
   push(...ops: any[]): Promise<any> {
-    return this.call("push", "page", ++this.seq, ops);
+    return this.call("push", this.name, ++this.seq, ops);
   }
   set(path: string, value: unknown): Promise<any> {
     return this.push(["=", path.split("."), value]);
