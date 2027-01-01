@@ -2,6 +2,11 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## Unreleased
+
+- **The app as an MCP server, for agents (experimental)**: `mcp` in access.js names which shared paths an agent may read and which commands it may call, at `/mcp`. Who it is, where it may enter and what it may do is decided by the same `authenticate`, `room` and `allow` as for a page. README, "For agents (MCP)".
+- `examples/board`: a command that adds a card, and agents with a token (`AGENT_TOKENS`).
+
 ## 0.3.2
 
 - **One SQLite table with `room-column`, bound to two lists: what was saved in one now reaches the other.** The other one stayed as it was, until something else wrote to the table or the room was opened anew. (`shared` tables, and PostgreSQL, were right.)

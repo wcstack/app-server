@@ -7,6 +7,8 @@ const people = new Set(Object.values(boards).flatMap((b) => Object.keys(b)));
 // (a real app has its own accounts, asks for a password, and keeps its sessions in a table)
 const sessions = new Map();
 const keyOf = (req) => /(?:^|;\s*)session=([\w-]+)/.exec(req.headers.get("cookie") ?? "")?.[1];
+// (one for each agent: {"<token>":"ann"}. In a real app people make them, and take them back)
+const agents = new Map(Object.entries(JSON.parse(process.env.AGENT_TOKENS ?? "{}")));
 const redirect = (location, cookie) => new Response(null, { status: 303, headers: { location, "set-cookie": `${cookie}; Path=/; HttpOnly; SameSite=Lax` } });
 
 const mine = ({ user, row }) => row.owner === user.id || "This is somebody else's";
@@ -16,6 +18,9 @@ const admin = ({ user }) => user.role === "admin" || "Only an admin may do this"
 const access = {
   // who: the page's request and the connection's go through the same function
   authenticate: (req) => {
+    // (an agent acts for somebody, and is known as an agent)
+    const token = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+    if (token) return agents.has(token) ? { user: { id: agents.get(token), agent: true } } : null;
     const id = sessions.get(keyOf(req));
     return id ? { user: { id } } : null;
   },
@@ -40,11 +45,32 @@ const access = {
     "files.*": { add: true, remove: ({ user, row }) => user.role === "admin" || mine({ user, row }) },
   },
   commands: {
+    addCard: {
+      args: (t) => [t.text(200)],
+      returns: (t) => t.text(64),
+      allow: true,
+      run(state, { user, args: [title], refuse }) {
+        if (!String(title).trim()) refuse("A card needs a title");
+        const id = crypto.randomUUID();
+        state.cards = state.cards.concat({ id, title, owner: user.id, done: false });
+        return id;
+      },
+    },
     clearDone: {
-      allow: admin,
+      allow: ({ user }) => (user.agent ? "An agent may not do this: ask a person" : admin({ user })),
       run(state) {
         state.cards = state.cards.filter((c) => !c.done);
       },
+    },
+  },
+  // what an agent finds at /mcp. The rules above hold for it, too
+  mcp: {
+    name: "board",
+    about: "A board of cards that a team shares. People see every change at once.",
+    read: { cards: "the cards (done: finished)", notice: "what the admin tells everybody" },
+    commands: {
+      addCard: { about: "Puts a new card on the board, and returns its id", args: ["title"] },
+      clearDone: { about: "Removes all finished cards", effect: "destroys" },
     },
   },
   // the app's own addresses

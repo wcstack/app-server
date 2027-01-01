@@ -10,6 +10,7 @@ import { parse } from "parse5";
 import { type Cloud, type Core, empty, type Here, type Kind, type Linked, say, sleep, type Where } from "./base.js";
 import type { Databases } from "./components/database.js";
 import { type Part, readMarkup, type Tags } from "./markup.js";
+import { type McpAccess, mcpOf, toolsOf } from "./mcp.js";
 import { inside, meet, ROOM } from "./place.js";
 import { fieldsOf } from "./shape.js";
 
@@ -19,6 +20,8 @@ export type Route = (req: Request, app: { recheck(): Promise<void> }) => Respons
 export type AppAccess = SyncAccess & {
   /** The body of each webhook, by the name its tag gives: `(t) => ({ title: t.text(200) })`. */
   receive?: Record<string, Parameters<typeof receiver>[0]>;
+  /** What of it an agent may use, at `/mcp`. */
+  mcp?: McpAccess;
   /** Path → function. */
   routes?: Record<string, Route>;
 };
@@ -79,7 +82,7 @@ interface Open {
 async function read({ server, index, load, dir, data, develop, on }: AppOptions, links: Linked) {
   const markup = readMarkup(server, on.components),
     state = await load(markup.state),
-    { receive = {}, routes = {}, ...access } = (await load(markup.access)) as AppAccess,
+    { receive = {}, routes = {}, mcp, ...access } = (await load(markup.access)) as AppAccess,
     { head, body, tail } = partsOf(index);
   if (!state || typeof state !== "object") throw new Error(`${markup.state}: no default export`);
   const hub = (): StateHub => createStateHub(state, { access }),
@@ -138,7 +141,8 @@ async function read({ server, index, load, dir, data, develop, on }: AppOptions,
         throw new Error(`server.html: <${p.tag} path="${p.attrs.path}">: for some room it is the same place as "${attrs.path}" for another`);
     Kind.check(p.attrs, where(p), (core) => hub().bind(core, p.bound)());
   }
-  return { markup, state, access: access as SyncAccess, routes, head, body, tail, alone, where };
+  const agents = mcp && { mcp, tools: toolsOf(mcp, access as SyncAccess, state) };
+  return { markup, state, access: access as SyncAccess, routes, agents, head, body, tail, alone, where };
 }
 /** index.html, before its body, in it, and after it. (By a parser: a comment may have a `<body>` in it.) */
 function partsOf(index: string): { head: string; body: string; tail: string } {
@@ -170,7 +174,7 @@ export async function createApp(options: AppOptions): Promise<App> {
   }
 }
 async function made(options: AppOptions, links: Linked): Promise<App> {
-  const { markup, state, access, routes, head, body, tail, alone, where } = await read(options, links),
+  const { markup, state, access, routes, agents, head, body, tail, alone, where } = await read(options, links),
     { parts, addresses, signIn } = markup,
     { origins, file, recheck } = options,
     { away, only, clock = byTimer } = options.on,
@@ -181,6 +185,7 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
   for (const [path, fn] of Object.entries(routes))
     if (typeof fn !== "function" || !addresses.add(path, false))
       throw new Error(`access: routes: "${path}" is an address of its own, like "/sign-in", with a function`);
+  if (agents && !addresses.add("/mcp", false)) throw new Error(`access: mcp: "/mcp" is its address, and something else has it`);
   if (signIn?.startsWith("/")) {
     const at = new URL(signIn, "http://localhost").pathname;
     if (at === "/" || (!Object.hasOwn(routes, at) && !file(at, new Request("http://localhost")))) throw new Error(`server.html: sign-in="${signIn}": there is no such page in public/, nor in routes of access.js`);
@@ -230,6 +235,8 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
   if (command && commands)
     access.commands = Object.fromEntries(Object.entries(commands).map(([name, c]) => [name, { ...c, run: (...args: any[]) => command(() => c.run(...args)) }])) as SyncAccess["commands"];
   const sync = await createSync({ state, access, origins, recheck, unsaved: markup.unsaved, kept, ...(away ? {} : { open }) });
+
+  if (agents) own.set("/mcp", mcpOf(agents.mcp, agents.tools, { own: fromHere, visit: sync.visit, use: sync.use, away }));
 
   /** One clock for all rooms. When it is due every room has its turn, those too that nobody is in and only the stores know of. */
   const clocks = new Map<string, () => void>();
