@@ -1,0 +1,21 @@
+<!-- index.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tasks</title>
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+<wcs-state src="./state.js" enable-ssr></wcs-state>
+<form data-wcs="onsubmit#prevent: add">
+  <input aria-label="New task" data-wcs="value: draft"> <button>Add</button>
+</form>
+<ul>
+  <template data-wcs="for: items">
+    <li><label><input type="checkbox" data-wcs="checked: .done"> {{ .title }}</label></li>
+  </template>
+</ul>
+<p role="alert" data-wcs="textContent: sync.error"></p>
+</body>
+</html>

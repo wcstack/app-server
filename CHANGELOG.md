@@ -2,6 +2,11 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## 0.8.0
+
+- **`npx @wcstack/app-server new tasks`** makes a new app: the four files of the README, its package.json and .gitignore. `--like todo|cart|notes|board` begins with one of the examples. A directory with something in it is left as it is.
+- `examples/notes`: signing in with a password or with GitHub, with sessions that the server keeps. README, "Signing in".
+
 ## 0.7.0
 
 - **A page that does not connect**: `<wcs-state src="/rooms/board/state.js" room="{board}" connect="no">`. It has what the room had when it was drawn, and no connection. Who may see it is decided as before. README, "A page that does not connect".
