@@ -8,6 +8,7 @@ import { components } from "./components/index.js";
 import { Links } from "./components/links.js";
 import { filesOf, markOf } from "./files.js";
 import { readMarkup, type Tags } from "./markup.js";
+import { addressOfFile, pageOf } from "./pages.js";
 import { ROOM } from "./place.js";
 
 /** Where it listens: this machine only, unless HOST says so (0.0.0.0 in a container). */
@@ -37,7 +38,7 @@ export function sentOf(dir: string, states: readonly string[], client = clientOf
     const file = join(dir, state),
       more = /^\s*(?:import\b\s*["'{*\w]|export\b[^"'`;]*\bfrom\s*["'])[^\n]*/m.exec(readFileSync(file, "utf8"));
     if (more) throw new Error(`${state}: a page cannot have what it imports, it is one file: ${more[0].trim()}`);
-    all.set(decodeURIComponent(new URL(state, "http://localhost/").pathname), file);
+    all.set(state.startsWith("pages/") ? addressOfFile(state) : decodeURIComponent(new URL(state, "http://localhost/").pathname), file);
   }
   return all;
 }
@@ -73,6 +74,13 @@ export function textsOf(dir: string, tags: Tags, html: (text: string) => string)
   };
   walk("");
   if (!pages.size) throw new Error("pages/: there is no index.html in it");
+  // (what is beside an index.html is sent when that asks for it)
+  for (const [at, html] of pages)
+    for (const { file } of pageOf(at, html, rooms, `pages/${at ? `${at}/` : ""}index.html`).states) {
+      if (file === null || states.includes(file)) continue;
+      if (!has(file)) throw new Error(`pages/${at ? `${at}/` : ""}index.html: there is no ${file}`);
+      states.push(file);
+    }
   return { server: "", index: "", states, site: { app: "app.js", rooms, pages, ...(has("pages", "404.html") ? { missing: html(text("pages", "404.html")) } : {}) } };
 }
 export function optionsOf(dir: string, develop: boolean, client = clientOf(develop)): AppOptions {
@@ -87,7 +95,7 @@ export function optionsOf(dir: string, develop: boolean, client = clientOf(devel
     file: filesOf(join(dir, "public"), sentOf(dir, states, client), develop),
     develop,
     on: { components, sqlite: disk, links: () => new Links() },
-    recheck: +(process.env.RECHECK ?? 5000),
+    recheck: +(process.env.RECHECK ?? 30_000),
   };
 }
 /** The SQL that the app's tables still need. */

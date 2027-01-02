@@ -54,7 +54,7 @@ public/
 
 **Done when:** `examples/board` is two pages, a list and one board, and one room opened from different pages is in sync, on Node.js and in `wrangler dev`. The three examples of 0.3 run unchanged.
 
-### 0.5 Several rooms on a page
+### 0.5 Several rooms on a page (done, but for the check at the real Cloudflare)
 
 The hardest step: wcstack has to change. **Its prototype begins beside 0.4.**
 
@@ -72,6 +72,8 @@ The hardest step: wcstack has to change. **Its prototype begins beside 0.4.**
 1. It is done without changing wcstack's core (`core.min.js`), which has 6 bytes left.
 2. A room's `state.js` is used by the room and by the page without being rewritten.
 3. At Cloudflare a page with three rooms is drawn in at most twice the time of a page with one.
+
+**What came of it (2027-01-02):** 1 holds: `core.min.js` is 20,473 bytes, as before. 2 holds (`/desk` of `examples/board`). 3, with rooms of 100 rows: 12.1 ms became 15.8 ms in `wrangler dev` (1.3 times), and 2.2 ms 3.5 ms on Node.js (1.6 times). **It has not been measured at the real Cloudflare yet.**
 
 ### 0.6 Whole as a document
 

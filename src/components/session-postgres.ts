@@ -103,7 +103,7 @@ export class PostgresSession extends Shared {
     if (text !== null && Buffer.byteLength(text) > max) throw refused("too large", `more than ${max}`);
     return this.turn(async () => {
       if (text === this.text) return;
-      await this.link.together(this, async (run) => {
+      await this.link.together([this], async (run) => {
         const read = async (): Promise<any> => (await run(`SELECT value, used > now() - make_interval(secs => $3) AS good FROM ${table} WHERE id = $1 AND name = $2 FOR UPDATE`, [...id, keep])).rows[0];
         const other = (value: string): Error => {
           this.text = value;

@@ -39,6 +39,7 @@ export function ofRoom(storage: any): RoomDatabases {
     // (the app's tables are in the same database)
     own: "wcs_",
     place: (path, _where, no) => named(path, null, no),
+    base: () => "",
     exists: () => true,
     look: () => db,
     say() {},

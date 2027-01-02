@@ -16,7 +16,7 @@ const clean = (env: string, e: any): Error & { code?: string } => {
   return Object.assign(new Error(`${env}: ${code?.startsWith("22") ? `a value does not fit its column (${code})` : e.message || e.errors?.[0]?.message || code}`), { code });
 };
 
-type Run = (sql: string, args?: unknown[]) => Promise<{ rows: any[] }>;
+export type Run = (sql: string, args?: unknown[]) => Promise<{ rows: any[] }>;
 /** Who is told of changes. */
 export interface Member {
   readonly table: string;
@@ -147,16 +147,15 @@ export class Link {
       throw clean(this.env, e);
     }
   }
-  /** All that `write` does, or none of it; then everybody else who has these rows is told, when `member` has them. */
-  async together(member: Member | null, write: (run: Run) => Promise<void>): Promise<void> {
-    const { table = "", room = null } = member ?? {};
+  /** All that `write` does, or none of it; then everybody else who has the rows of `members` is told. */
+  async together(members: readonly Member[], write: (run: Run) => Promise<void>): Promise<void> {
     let c: pg.PoolClient | undefined,
       sent = false;
     try {
       c = await this.pool.connect();
       await c.query("BEGIN");
       await write((sql, args) => c!.query(sql, args as any[]));
-      if (member) await c.query("SELECT pg_notify($1, $2)", [CHANNEL, `${this.id} ${table} ${room ?? ""}`]);
+      for (const { table, room } of members) await c.query("SELECT pg_notify($1, $2)", [CHANNEL, `${this.id} ${table} ${room ?? ""}`]);
       sent = true;
       await c.query("COMMIT");
       c.release();
@@ -173,10 +172,10 @@ export class Link {
       // (a value that does not fit, a constraint, a trigger that says no)
       if (/^(2[23]|P0001)/.test(code)) throw refused("constraint", message);
       // (nobody knows whether it was saved: whoever has it here looks)
-      if (sent && member) this.later(200, () => this.tell(table, room));
+      if (sent) this.later(200, () => members.forEach(({ table, room }) => this.tell(table, room)));
       throw refused("unavailable", message);
     }
-    if (member) setImmediate(() => this.tell(table, room, member));
+    setImmediate(() => members.forEach((m) => this.tell(m.table, m.room, m)));
   }
   /** What `dev` makes. */
   async make(sql: string[]): Promise<void> {

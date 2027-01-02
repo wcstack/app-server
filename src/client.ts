@@ -19,14 +19,7 @@ import ssr from "@wcstack/state/features/ssr";
 import temporal from "@wcstack/state/features/temporal";
 import { installSync } from "@wcstack/sync/client";
 
-// (a page of an app with more of them says in its markup which room it is in; else the address of the page does)
-installSync({
-  params() {
-    const state = document.querySelector('wcs-state[src^="/rooms/"]');
-    if (!state) return location.search;
-    const room = state.getAttribute("room");
-    return { kind: state.getAttribute("src")!.split("/")[2]!, ...(room === null ? {} : { room }) };
-  },
-});
+// (in an app with more of them the server has written into the markup which room each state is in; else the address of the page says it)
+installSync({ params: () => (document.querySelector("wcs-state[remote-url]") ? "" : location.search) });
 installFeatures([formats, ...(DEVELOP ? [diagnostics, devtools] : []), temporal, listKeys, scopes, recursion, ssr, nativeCommands, release, forms, delegation, scriptGuard, afterRender, remote]);
 bootstrapState();

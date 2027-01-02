@@ -2,6 +2,19 @@
 import { parse } from "parse5";
 import { ROOM } from "./place.js";
 
+/** A `<wcs-state src>` of a page. */
+export interface Put {
+  /** The directory in rooms/ it is the state of; null: it is the page's alone, or the app is one page and one state. */
+  kind: string | null;
+  /** As it is written; null in an app of one page. */
+  src: string | null;
+  /** The name of the room, or `{name}`; null: there is one only for who asks. */
+  room: string | null;
+  /** Where in the page's state it is; null: it is the page's state. */
+  mount: string | null;
+  /** The file, when it is the page's alone. */
+  file: string | null;
+}
 export interface PageHtml {
   /** What it is called in an error. */
   file: string;
@@ -9,25 +22,24 @@ export interface PageHtml {
   way: string[];
   /** ... and the address itself, where there is but one. */
   path: string | null;
-  /** The room it has the state of: the directory in rooms/, and the `src` and `room` of its `<wcs-state>`. null: it has none. */
-  kind: string | null;
-  src: string | null;
-  room: string | null;
+  states: Put[];
   head: string;
-  body: string;
   tail: string;
-  /** Where in the body the room's name is written. */
-  at: [from: number, to: number] | null;
+  /** The body. `mark`: a text that is nowhere else: what is different each time the page is drawn is found again by it. */
+  body(mark: string): string;
 }
 const PARAM = /^\[([\w-]+)\]$/;
 
-/** All elements, those in a <template> too. */
-function* elements(n: any): Generator<any> {
-  for (const c of [...(n.childNodes ?? []), ...(n.content ? [n.content] : [])]) {
-    if (c.tagName) yield c;
-    yield* elements(c);
+/** All elements, and whether they are in a <template>. */
+function* elements(n: any, within = false): Generator<[any, boolean]> {
+  for (const c of n.childNodes ?? []) {
+    if (c.tagName) yield [c, within];
+    yield* elements(c, within);
   }
+  if (n.content) yield* elements(n.content, true);
 }
+/** The address of a file in pages/ that a browser needs. (`[` and `]` are written in an address in more than one way.) */
+export const addressOfFile = (file: string): string => `/${file.replace(/\[([\w-]+)\]/g, "~$1")}`;
 /** `dir`: where it is in pages/ ("", "boards/[board]"). `rooms`: the kinds there are; null: an app that is one page and one state. */
 export function pageOf(dir: string, html: string, rooms: { has(kind: string): boolean } | null, file: string): PageHtml {
   const no = (why: string): never => {
@@ -40,42 +52,69 @@ export function pageOf(dir: string, html: string, rooms: { has(kind: string): bo
   if (!startTag || !endTag) return no("no <body> … </body>");
   const from: number = startTag.endOffset,
     way = dir.split("/").filter(Boolean),
+    states: Put[] = [],
+    /** What is written in the body instead, from its end to its start. */
+    other: [from: number, to: number, text: (mark: string) => string][] = [],
+    text = html.slice(from, endTag.startOffset),
     page: PageHtml = {
       file,
       way,
       path: way.some((w) => PARAM.test(w)) ? null : `/${way.join("/")}`,
-      kind: null,
-      src: null,
-      room: null,
+      states,
       head: html.slice(0, from),
-      body: html.slice(from, endTag.startOffset),
       tail: html.slice(endTag.startOffset),
-      at: null,
+      body: (mark) => other.reduce((s, [from, to, text]) => s.slice(0, from) + text(mark) + s.slice(to), text),
     };
-  if (!rooms) return page;
+  if (!rooms) {
+    states.push({ kind: null, src: null, room: null, mount: null, file: null });
+    return page;
+  }
   const names = way.flatMap((w) => PARAM.exec(w)?.[1] ?? (/^[\w-]+$/.test(w) ? [] : no(`"${w}": a directory of pages/ is a part of an address (letters, digits, - and _), or [name]`)));
   if (way[0] === "rooms") no("/rooms/… is where the rooms are");
-  const found = [...elements(body)].filter((n) => n.tagName === "wcs-state" && n.attrs.some((a: any) => a.name === "src" && a.value.startsWith("/rooms/")));
-  if (found.length > 1) no("more than one room: a page has the state of one");
-  const [state] = found;
-  if (state) {
-    const { src, room }: Record<string, string> = Object.fromEntries(state.attrs.map((a: any) => [a.name, a.value]));
-    page.src = src!;
-    const kind = (page.kind = src!.split("/")[2]!);
-    if (!rooms.has(kind)) no(`<wcs-state src="${src}">: there is no rooms/${kind}/`);
-    if (room !== undefined) {
-      const name = /^\{([\w-]+)\}$/.exec(room)?.[1];
-      if (name === undefined ? !ROOM.test(room) : !names.includes(name)) no(`<wcs-state room="${room}">: the name of a room, or {name} for what is at [name] in the address`);
-      page.room = room;
-      const { startOffset, endOffset } = state.sourceCodeLocation.attrs.room;
-      page.at = [startOffset - from, endOffset - from];
+  let first: string | null = null,
+    mounted = false;
+  for (const [n, within] of elements(body)) {
+    if (n.tagName !== "wcs-state") continue;
+    const { src, room, mount, "remote-url": url }: Record<string, string | undefined> = Object.fromEntries(n.attrs.map((a: any) => [a.name, a.value])),
+      said = `<wcs-state${src === undefined ? "" : ` src="${src}"`}>`,
+      at = n.sourceCodeLocation.attrs,
+      write = (name: string, text: (mark: string) => string): void => void other.unshift([at[name].startOffset - from, at[name].endOffset - from, text]);
+    if (mount !== undefined) mounted = true;
+    else if (first !== null) no(`${first} and ${said}: a page has one state, and the others have a place in it: mount="…"`);
+    else first = said;
+    if (src?.startsWith("/rooms/")) {
+      const kind = src.split("/")[2]!,
+        i = states.length;
+      if (within) no(`${said} is in a <template>: a page is in its rooms from the start`);
+      if (url !== undefined) no(`${said}: remote-url is written by the server`);
+      if (!rooms.has(kind)) no(`${said}: there is no rooms/${kind}/`);
+      if (room !== undefined) {
+        const name = /^\{([\w-]+)\}$/.exec(room)?.[1];
+        if (name === undefined ? !ROOM.test(room) : !names.includes(name)) no(`<wcs-state room="${room}">: the name of a room, or {name} for what is at [name] in the address`);
+      }
+      states.push({ kind, src, room: room ?? null, mount: mount ?? null, file: null });
+      const edits: [string, (mark: string) => string][] = [
+        // (two rooms of one kind have one file, and each its own values)
+        ["src", (mark) => `src="${src}#${mark}${i}." remote-url="/wcs-state?kind=${kind}${room === undefined ? "" : `&amp;room=${mark}${i}.`}"`],
+        ...(room === undefined ? [] : [["room", (mark: string) => `room="${mark}${i}."`] as [string, (mark: string) => string]]),
+      ];
+      for (const [name, text] of edits.sort(([a], [b]) => at[a].startOffset - at[b].startOffset)) write(name, text);
+    } else if (src !== undefined && /^\.\/[\w.-]+\.js$/.test(src)) {
+      const own = ["pages", ...way, src.slice(2)].join("/");
+      if (room !== undefined) no(`${said} has room="${room}", and is no room's: /rooms/…/state.js`);
+      states.push({ kind: null, src, room: null, mount: mount ?? null, file: own });
+      write("src", () => `src="${addressOfFile(own)}"`);
     }
   }
-  for (const n of names) if (page.room !== `{${n}}`) no(`[${n}] is read by nobody: <wcs-state src="/rooms/…" room="{${n}}">`);
+  if (mounted && first === null) no(`mount= is a place in the page's state, and there is none: <wcs-state src="./state.js">, or <wcs-state json="{}">`);
+  for (const n of names) if (!states.some((s) => s.room === `{${n}}`)) no(`[${n}] is read by nobody: <wcs-state src="/rooms/…" room="{${n}}">`);
   return page;
 }
-/** The body, for a room: its name is where the page asks for it. */
-export const bodyOf = ({ body, at }: PageHtml, room: string | null): string => (at && room !== null ? `${body.slice(0, at[0])}room="${room}"${body.slice(at[1])}` : body);
+/** What was drawn, with the name of each room at its place. */
+export const unmarked = (html: string, mark: string, rooms: (string | null)[]): string =>
+  html.replace(new RegExp(`(#?)${mark}(\\d+)\\.`, "g"), (_, src, i) => (src ? "" : rooms[i]!));
+/** By what the state of `page.states[i]` is known when the page with `mark` is drawn. */
+export const keyOf = ({ kind, src, file }: Put, i: number, mark: string): string => (file ? addressOfFile(file) : kind === null ? src! : `${src}#${mark}${i}.`);
 
 export class Pages {
   /** A name that is written out comes before any. */
@@ -91,12 +130,10 @@ export class Pages {
     // ("~" comes after every letter that a name can have)
     this.all = [...pages].sort((a, b) => (shape(a) < shape(b) ? -1 : 1));
   }
-  /** The page at an address, and the room it says; null when there is none, or what it says is not a room's name. */
-  find(pathname: string): { page: PageHtml; room: string } | null {
+  /** The page at an address, and what is at each `[name]` of it; null when there is none, or what is there is not a room's name. */
+  find(pathname: string): { page: PageHtml; names: Record<string, string> } | null {
     const way = pathname === "/" ? [] : pathname.slice(1).split("/"),
       page = this.all.find((p) => p.way.length === way.length && p.way.every((w, i) => (PARAM.test(w) ? ROOM.test(way[i]!) : w === way[i])));
-    if (!page) return null;
-    const i = page.way.indexOf(`[${page.room?.slice(1, -1)}]`);
-    return { page, room: i < 0 ? (page.room ?? "") : way[i]! };
+    return page ? { page, names: Object.fromEntries(page.way.flatMap((w, i) => (PARAM.test(w) ? [[w.slice(1, -1), way[i]!]] : []))) } : null;
   }
 }

@@ -112,6 +112,7 @@ rooms/board/                 state.js  server.html  access.js
 rooms/me/                    同じ3つ
 pages/index.html             /
 pages/boards/[board]/        index.html: /boards/red、/boards/blue、…
+pages/desk/                  index.html  state.js(そのページだけの状態。無くてもよい)
 pages/404.html               無い住所に返すページ(無くてもよい)
 public/                      これまでと同じ
 ```
@@ -143,13 +144,37 @@ export default {
 
 - **部屋は、種類と名前の組ごとに一つです。** `/boards/red` と `/boards/red/print` は同じ部屋を映し、片方で変えたものは、もう片方にも出ます。
 - **部屋に入れるかどうかは、その部屋の `access.js` だけが決めます。** ページ(403)にも、接続にも効きます。`params` に入るのは、ページや接続が求めた `room` だけです。ページの住所の `?` より後ろは入りません。状態からは `sync.search` で読めます。
-- 1ページが入れる部屋は一つまでです。部屋の無いページは、だれにでもそのまま送ります。`mode: "single"` と `room: false` の種類には、`room=` を書きません。`mode: "single"` は利用者ごとの部屋になります(その access.js に `authenticate: false` と書けば、ブラウザーごと)。
+- 部屋も、ページだけの状態も無いページは、だれにでもそのまま送ります。`mode: "single"` と `room: false` の種類には、`room=` を書きません。`mode: "single"` は利用者ごとの部屋になります(その access.js に `authenticate: false` と書けば、ブラウザーごと)。
 - `[board]` は住所の一区切りで、部屋の名前です(英数字と `-`、`_`。64文字まで)。ほかのものは404になります。名前を書いたフォルダーは `[…]` より先に選ばれるので、`pages/boards/new/` があると、`new` という部屋には行けません。
 - 部屋のタグが返すものの住所は、部屋の住所の下になります。`url="/files"` なら `/rooms/board/red/files` です。手前の部分(`/rooms/board/red`)は状態の `sync.user.at` にあるので、state.js には `` `${this.sync.user.at}/files` `` と書きます。webhookの `url` は、書いたとおりの住所です。
 - `rooms/…/server.html` の `src` は、そのファイルから見た場所です。`path` は、アプリのフォルダーから見た場所です。
 - 始まるときに、すべてを調べます。どのページも一度組み立て、無い部屋、だれも読まない `[name]`、同じ住所の二つのページがあれば始まりません。二つの種類の部屋が、同じファイルや同じ表に置くときも始まりません。
 
 [`examples/board`](examples/board) が、この形のアプリです。
+
+### 1ページに、いくつもの部屋
+
+ページの状態の中に場所を決めて(`mount`)、部屋を並べます。部屋の state.js は、書き換えずにそのまま使えます。
+
+```html
+<!-- pages/desk/index.html -->
+<wcs-state src="./state.js" enable-ssr></wcs-state>                          <!-- ページだけの状態 -->
+<wcs-state mount="mine" src="/rooms/me/state.js"></wcs-state>
+<wcs-state mount="red" src="/rooms/board/state.js" room="red"></wcs-state>
+<wcs-state mount="blue" src="/rooms/board/state.js" room="blue"></wcs-state>
+
+<input data-wcs="value: mine.memo">
+<button data-wcs="onclick: red.add">足す</button> 接続: <output data-wcs="textContent: red.sync.state"></output>
+<ul><template data-wcs="for: red.cards"><li data-wcs="textContent: .title"></li></template></ul>
+```
+
+- **`mount` の無い `<wcs-state>` は、ページに一つです。** それがページの状態です。ページだけの状態(`./state.js`)でも、`json="{}"` でも、部屋でもかまいません。
+- **ページだけの状態は、`index.html` の隣の `state.js` です。** 部屋の値を、`this["red.cards"]` のように読めます。だれとも共有しないので、`$remote` は書けません。サーバーが描くときにも読まれるので、秘密は書かないでください。
+- **接続は部屋ごとです。** 入れない部屋、切れた部屋があっても、ほかの部屋は動きます。どうなっているかは、部屋ごとの `status` で分かります(`red.sync.state`: `live`、`refused`、`signed-out`、`offline` など)。
+- **ページごと断るのは、次のときだけです。** ページの状態そのものである部屋(`mount` の無いもの)に入れないときと、どの部屋にも入れないときです。入れない人に見せてはいけないページなら、中心になる部屋には `mount` を付けないでください。
+- サーバーは、それぞれの部屋に値を尋ね、集めてから一度に描きます。Cloudflareでは、部屋(Durable Object)が値を答え、手前のWorkerが描きます。
+
+[`examples/board`](examples/board) の `/desk` が、このページです。
 
 ## 例
 
@@ -160,7 +185,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ```
 
 - [`examples/todo`](examples/todo): 全員で一つの一覧。夜に片付ける時計と、作業を足すwebhook。環境変数 `TODO_HOOK_TOKEN`(送り手が知っている合言葉)が要る。
-- [`examples/board`](examples/board): 2ページのアプリ。署名したクッキーでのサインイン、メンバーと役割のある二つの掲示板、本人だけに見える覚え書き、文章ファイルに置くお知らせ、ファイルの共有。環境変数 `SESSION_SECRET`(32文字以上)が要る。
+- [`examples/board`](examples/board): 3ページのアプリ。署名したクッキーでのサインイン、メンバーと役割のある二つの掲示板、本人だけに見える覚え書き、文章ファイルに置くお知らせ、ファイルの共有。`/desk` は、二つの掲示板と覚え書きを1ページに出す。環境変数 `SESSION_SECRET`(32文字以上)が要る。
 - [`examples/cart`](examples/cart): サインインなし。ブラウザーごとに自分のカートがあり、注文は表に入る。環境変数は要らないが、`COUPON=…` でクーポンが使えるようになる。
 
 ## コマンド
@@ -179,7 +204,7 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 | `PORT`、`HOST` | 待ち受ける場所。3000、127.0.0.1 |
 | `ORIGINS` | ブラウザーに出る、このサイトの住所(`https://shop.example`)。`HOST` をこのマシンの外に開くなら必須。別の名前へのリクエストは421、別のサイトからの接続やフォームは403になる。このマシン以外の `http://` の住所でも動くが、途中のだれでも読み書きできるので、始まるときに警告する |
 | `PG_CONNECTIONS` | サーバー1台が一つのPostgreSQLに持つ接続の上限(8)。ほかに、知らせを聞く接続が一つ |
-| `RECHECK` | つながっている人を確かめ直す間隔(5000ミリ秒)。サインアウトした人や、掲示板から外れた人の接続を切る |
+| `RECHECK` | つながっている人を確かめ直す間隔(30000ミリ秒。Cloudflareでは5000)。サインアウトした人や、掲示板から外れた人の接続を切る |
 
 `GET /wcs-health` は、だれにでも `ok` と答え、終わりかけているときは503を返します。SIGTERMを受けると、始まっている仕事を終えて保存し、ページの接続を切ります。ページは自分でつなぎ直します。
 
@@ -337,6 +362,8 @@ export default {
 
 `receive` と `mcp` と `routes` のほかは、[`@wcstack/sync` の `access`](https://github.com/wcstack/wcstack/tree/main/packages/sync#readme) です。規則の無いものは書き換えられません。`routes` はアプリ自身の住所です。何かを変えるリクエストは、このサイトのページからのものだけが届きます。`app.recheck()` は、すべての接続をその場で確かめ直します。
 
+**サインアウトさせたとき、だれかを部屋から外したときは、`app.recheck()` を呼んでください。** 呼ばなければ、つながったままのページが切れるのは、次に確かめ直すとき(`RECHECK`)で、遅ければその1.5倍かかります。確かめ直すときの `authenticate` は、同じブラウザーの接続をまとめて一度だけ呼びます。app.js の `authenticate` は、どの部屋のことかを知らされません。1枚のページを描くときも、部屋がいくつあっても一度だけです。
+
 **人を分けるのは部屋です。** 部屋にいる人には、そこで共有しているものがすべて見えます。一人にだけ見せたいものは、その人だけの部屋に置いてください(`mode: "single"` と `authenticate`)。
 
 ## エージェントから使う(MCP)
@@ -467,13 +494,13 @@ npx wrangler deploy                  # 先に、サイトの住所を wrangler.j
 
 ## しないこと
 
-- **1ページに、いくつもの部屋は置けません。** 部屋の状態のそばに、ページだけの状態を置くこともできません([予定](https://github.com/wcstack/app-server/blob/main/docs/roadmap.ja.md))。`<head>` の中のバインドと、共通のレイアウトも、まだありません。4つのファイルのアプリのページは `/` の一枚で、`?` より後ろは、ページにも、`room` にも、サーバーが描くときにも届きます(`/?board=home`)。
+- **`<head>` の中のバインドと、共通のレイアウトは、まだありません**([予定](https://github.com/wcstack/app-server/blob/main/docs/roadmap.ja.md))。4つのファイルのアプリのページは `/` の一枚で、`?` より後ろは、ページにも、`room` にも、サーバーが描くときにも届きます(`/?board=home`)。
 - **ページ、`state.js`、`public/` のファイルは圧縮しません。** 圧縮するプロキシかCDNを前に置いてください。`/wcs-client.js` は圧縮して届けます(Brotliで56KB、gzipで64KB。そのままなら180KB)。`index.html` が頼む住所には `start` が中身の印(`?v=…`)を付けるので、ブラウザーは版が変わるまで尋ね直しません。Cloudflare Workersでは印は付かず、圧縮は手前のCloudflareがします。
 - **`mode: "single"` のメモリーを制限しません。** 何かを変えた訪問者は、それぞれ自分の状態をメモリーに持ちます。`examples/cart` では一人あたり約100KBで、いなくなってから30分残ります。同時に1万人分までなので、最大で約1GBを見込んでください。どちらの数も、まだ設定では変えられません。
 - 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。
 - PostgreSQLとバケットは、一台のマシンの上で試しただけです。バケットは、三つのストレージと同じに話すプログラムで確かめました。クラウドではまだ試していません。
 - ファイルは、読むときもサーバーを通ります。大きな動画には向きません。
-- 二つの表やファイルにまたがる変更は、順に保存します。後のほうが断れば、先のほうも元に戻します。その間にプロセスが強制的に止められると、先のほうにだけ残ります。
+- 一つのデータベースの表にまたがる変更は、一つのトランザクションで保存します。ほかの表を参照する表(`references`)は、`server.html` でその表より後に書いてください。別のデータベースやファイルにまたがる変更は、順に保存します。後のほうが断れば、先のほうも元に戻します。その間にプロセスが強制的に止められると、先のほうにだけ残ります。
 - `state.js` は一つのファイルです。importしたものは、ページに届きません。
 - アカウントとパスワードの仕組みはありません。`authenticate` が、あなたの仕組みに尋ねます。
 - 送るファイルの `max` は32MBまでです。一度に送るフォームは、16MBか、ファイル一つ分までです。

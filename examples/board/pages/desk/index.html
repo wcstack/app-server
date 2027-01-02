@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Your desk</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+  <!-- the page's own state, and three rooms in it: each has its own connection, and its own rules -->
+  <wcs-state src="./state.js" enable-ssr></wcs-state>
+  <wcs-state mount="mine" src="/rooms/me/state.js"></wcs-state>
+  <wcs-state mount="red" src="/rooms/board/state.js" room="red"></wcs-state>
+  <wcs-state mount="blue" src="/rooms/board/state.js" room="blue"></wcs-state>
+
+  <p><a href="/">Your boards</a></p>
+  <h1>Your desk</h1>
+  <p><output id="left" data-wcs="textContent: left"></output> cards are open. <button id="hide" data-wcs="onclick: toggle; textContent: label"></button></p>
+  <p><label>Memo, for you alone <input id="memo" data-wcs="value#onchange: mine.memo"></label> <output id="mine-sync" data-wcs="textContent: mine.sync.state"></output></p>
+
+  <h2>Red <output id="red-sync" data-wcs="textContent: red.sync.state"></output></h2>
+  <p id="red-notice" data-wcs="textContent: red.notice"></p>
+  <p><input id="draft" aria-label="New card" data-wcs="value: red.draft"> <button id="add" data-wcs="onclick: red.add">Add</button></p>
+  <ul id="red" data-wcs="class.brief: brief">
+    <template data-wcs="for: red.cards">
+      <li><label><input type="checkbox" data-wcs="checked: .done"> <span class="title" data-wcs="textContent: .title"></span></label></li>
+    </template>
+  </ul>
+
+  <h2>Blue <output id="blue-sync" data-wcs="textContent: blue.sync.state"></output></h2>
+  <p id="blue-notice" data-wcs="textContent: blue.notice"></p>
+  <ul id="blue" data-wcs="class.brief: brief">
+    <template data-wcs="for: blue.cards">
+      <li><label><input type="checkbox" data-wcs="checked: .done"> <span class="title" data-wcs="textContent: .title"></span></label></li>
+    </template>
+  </ul>
+</body>
+</html>
