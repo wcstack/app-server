@@ -176,6 +176,38 @@ async function desk(server, ann, bob) {
   await page.close();
   return wrong.filter((w) => !/WebSocket/.test(w));
 }
+/** A browser without scripts: it reads, and it writes. */
+async function plainly({ page }, ann) {
+  await page.fill("#draft", "without a script");
+  await page.press("#draft", "Enter");
+  await page.waitForLoadState();
+  assert.match(page.url(), /\/boards\/red\?from=here$/);
+  assert.ok((await values(page, "input.title")).includes("without a script"));
+  await until("the card of the form", async () => (await values(ann.page, "input.title")).includes("without a script"));
+  await page.fill("#draft", "  ");
+  await page.click("#add");
+  await page.locator("#error", { hasText: "A card needs a title" }).waitFor();
+  assert.equal((await values(page, "#draft"))[0], "  ");
+  // (and so that the rest finds the board as it was)
+  await ann.page.locator("#cards li", { has: ann.page.locator("input.title") }).last().locator("button").click();
+  await until("no such card", async () => !(await values(ann.page, "input.title")).includes("without a script"));
+}
+/** A page that is drawn ahead does not connect before somebody looks at it. */
+async function ahead(server, { context }) {
+  const page = await context.newPage();
+  let connections = 0;
+  page.on("websocket", () => connections++);
+  await page.addInitScript(() => Object.defineProperty(document, "prerendering", { configurable: true, get: () => !window.looked }));
+  await page.goto(`${server.at}/boards/red`);
+  await nap(300);
+  assert.equal(connections, 0);
+  await page.evaluate(() => {
+    window.looked = true;
+    document.dispatchEvent(new Event("prerenderingchange"));
+  });
+  await until("the page to be connected", async () => (await page.locator("#sync").textContent()) === "live");
+  await page.close();
+}
 /** A file that comes in two halves. */
 function sending(server) {
   let ok;
@@ -279,7 +311,10 @@ const apps = {
       if (javaScriptEnabled) await there.live();
       assert.equal(await there.page.locator("#files a").getAttribute("href"), href);
       assert.equal(await there.page.locator("#name").textContent(), "red");
-      assert.deepEqual(there.wrong, []);
+      assert.equal(await there.page.title(), "Board red");
+      if (!javaScriptEnabled) await plainly(there, ann);
+      // (one form is refused on purpose)
+      assert.deepEqual(there.wrong.filter((w) => !/status of 422/.test(w)), []);
     }
     await bob.page.setInputFiles("#file", { name: "x.png", mimeType: "image/png", buffer: Buffer.from("not one") });
     await until("the refusal", async () => (await bob.text("#problem"))[0] === "type");
@@ -311,6 +346,23 @@ const apps = {
     const missing = await cho.context.request.get(`${server.at}/boards`);
     assert.equal(missing.status(), 404);
     assert.match(await missing.text(), /There is no such page/);
+    // what is being written is still there after a look at another page; and the head goes on with the state
+    await ann.page.fill("#draft", "half a ca");
+    await ann.page.click("#desk");
+    await ann.page.waitForURL(/\/desk$/);
+    await ann.page.goBack();
+    await ann.live();
+    assert.equal((await values(ann.page, "#draft"))[0], "half a ca");
+    await bob.page.goto(`${server.at}/boards/red`);
+    await bob.live();
+    await ann.page.fill("#notice", "in the head");
+    await ann.page.locator("#notice").blur();
+    await until("the head", async () => (await bob.page.locator("meta[name=description]").getAttribute("content")) === "in the head");
+    await ann.page.fill("#notice", "from ann");
+    await ann.page.locator("#notice").blur();
+    await ahead(server, bob);
+    await bob.page.goto(server.at);
+    await bob.live();
     const more = await desk(server, ann, bob);
     await ann.page.click("form button");
     await ann.page.waitForURL(/sign-in\.html$/);

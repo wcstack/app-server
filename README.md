@@ -114,6 +114,7 @@ pages/index.html             /
 pages/boards/[board]/        index.html: /boards/red, /boards/blue, …
 pages/desk/                  index.html  state.js (a state of the page alone; may be left out)
 pages/404.html               for what is not there (may be left out)
+app.html                     what all pages have around them (may be left out)
 public/                      as before
 ```
 
@@ -176,6 +177,89 @@ Each room gets a place in the page's state (`mount`). Its state.js is used as it
 
 `/desk` of [`examples/board`](examples/board) is this page.
 
+## The page as a document
+
+### Bindings in `<head>`
+
+`<title>` and `<meta>` may have a `data-wcs`, too. The server draws them with their values, so that a search engine has them, and a service where somebody puts a link. Once the page is running, they change with the state.
+
+```html
+<title data-wcs="textContent: heading">Board</title>
+<meta property="og:title" data-wcs="attr.content: heading">
+```
+
+There is no `{{ }}` in `<head>`, and there are no lists and no branches (`for:`, `if:`). `<html>` has no bindings either. The server says so at the start.
+
+### A common layout
+
+In an app with `pages/`, what all pages have around them goes into `app.html`, with one `<slot></slot>` where the page goes.
+
+```html
+<!-- app.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Boards</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+  <nav><a href="/">Your boards</a></nav>
+  <slot></slot>
+</body>
+</html>
+```
+
+```html
+<!-- pages/boards/[board]/index.html -->
+<title data-wcs="textContent: heading">Board</title>
+
+<wcs-state src="/rooms/board/state.js" room="{board}" enable-ssr></wcs-state>
+<h1 data-wcs="textContent: heading"></h1>
+```
+
+- **A page without a `<body>` goes into `app.html`.** One that has a `<body>` is whole, and stays as it is.
+- The `<title>`, `<meta>`, `<link>`, `<style>` and `<script>` that a page begins with go into `<head>`. Its `<title>`, `<base>`, canonical `<link>`, and a `<meta>` of the same name take the place of those of `app.html`.
+- `app.html` may have `data-wcs`, and `<wcs-state mount="…">`. Then each page that goes into it needs a state of its own, the one without `mount`.
+- `404.html` goes into it, too. But it is sent without being drawn: when `app.html` has a `data-wcs` or a `<wcs-state>`, write `404.html` as a whole page with its `<body>`.
+
+### Forms that need no script
+
+With a button named `wcs-command`, a form that the browser sends by itself runs one of the `commands` of access.js. It works for who has scripts turned off, and for who presses the button before they are loaded.
+
+```html
+<form method="post" data-wcs="onsubmit#prevent: add">
+  <input name="title" required maxlength="200" data-wcs="value: draft">
+  <button name="wcs-command" value="addCard(title)">Add</button>
+</form>
+<p role="alert" data-wcs="textContent: sync.error"></p>
+```
+
+- `value` is the command, and the fields that are its arguments, in the order of its `args`. With none it is `value="clearDone"`. The command of a room with a `mount` is `red.addCard(title)`.
+- What a field has is read as `args` says: a number for `t.integer`, whether the box is ticked for `t.flag`, null for an empty one with `t.maybe`. An argument `card` with fields of its own, `{ name, kind }`, is made of the fields `card.name` and `card.kind`. Where the keys of rows are numbers, say `t.integer` and not `t.id`.
+- **It gives nobody a right.** `authenticate`, `room`, `allow` and the shape decide as they do for a page that is connected. Only a command that is written in a form of this page can be asked for. What another site sends is 403.
+- When it is done, the browser is sent back to the same address (303): to load that again sends nothing twice. When it is refused, the page is drawn with the reason in `error` of its `status` (`sync.error` above), and what was typed is still where its `value:` is bound (422). Without a `status` the answer is the reason alone.
+- A form is sent to its own page, and has no `action`. A command or a field that is misspelt stops the start.
+- Where scripts run, `onsubmit#prevent` takes it, and the page is not loaded anew. Without that the browser sends it always.
+- Files cannot be sent this way.
+
+### Back, and the next page
+
+- **A page for who is signed in is not kept by the browser (`no-store`).** After somebody signed out, Back does not show what they had; and each Back loads the page anew. A page that is nobody's (no room, or only rooms with `mode: "single"` and `authenticate: false`) is `private, no-cache`: the browser goes back to it as it was left, and it connects again by itself.
+- **What is half typed is gone with the page.** Put what should stay into `sessionStorage`. `$connectedCallback` is called on the server, too, when it draws.
+
+  ```js
+  $connectedCallback() {
+    if (typeof document !== "undefined") this.draft = sessionStorage.getItem("draft") ?? this.draft;
+  },
+  keep(event) {                       // <input data-wcs="value: draft; oninput: keep">
+    sessionStorage.setItem("draft", event.target.value);
+  },
+  ```
+
+- Pages change with a transition when the CSS has `@view-transition { navigation: auto; }`. `<script type="speculationrules">{"prerender":[{"where":{"href_matches":"/boards/*"}}]}</script>` has the next page ready beforehand; such a page does not connect to its rooms before somebody looks at it. A browser that knows neither just goes to the page.
+
 ## Examples
 
 ```bash
@@ -185,7 +269,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ```
 
 - [`examples/todo`](examples/todo): one list for everybody, a clock that tidies up at night, a webhook that adds a task. Needs `TODO_HOOK_TOKEN`, the word the sender has to know.
-- [`examples/board`](examples/board): three pages, sign-in with a signed cookie, two boards with members and roles, a memo for each user alone, a notice in a text file, files to share. `/desk` shows two boards and the memo on one page. Needs `SESSION_SECRET`, 32 characters or more.
+- [`examples/board`](examples/board): three pages, sign-in with a signed cookie, a common layout, forms that need no script, two boards with members and roles, a memo for each user alone, a notice in a text file, files to share. `/desk` shows two boards and the memo on one page. Needs `SESSION_SECRET`, 32 characters or more.
 - [`examples/cart`](examples/cart): no sign-in; each browser has its own cart. Orders go into a table. Needs no variable, but `COUPON=…` turns the coupon on.
 
 ## Commands
@@ -231,7 +315,7 @@ Each one has `data-wcs`, without filters. A tag, an attribute or a path it does 
 
 ### How fast a page may write
 
-The changes of a room are made one after another, so a page that writes without a pause would keep the others waiting. Each connection may say 50 things a second (`rate`) and each user 200 on all their connections (`user-rate`), four seconds' worth of it at once; a long message counts once for each 16 KB. What comes faster is not refused: it waits its turn, and the others go on. Who has more than 2,000 messages or 8 MB waiting is disconnected, and comes again.
+The changes of a room are made one after another, so a page that writes without a pause would keep the others waiting. Each connection may say 50 things a second (`rate`) and each user 200 on all their connections, and with forms, together (`user-rate`), four seconds' worth of it at once; a long message counts once for each 16 KB. What comes faster is not refused: it waits its turn, and the others go on. Who has more than 2,000 messages or 8 MB waiting is disconnected, and comes again.
 
 - `<wcs-server-access rate="20" user-rate="none">`: other numbers, or no limit.
 - With `authenticate: () => ({ user: { id: "guest" } })` everybody is one user. They take turns, but have the 200 together: give them another `user-rate`, or each an id of their own.
@@ -494,8 +578,8 @@ Each room, of each kind, becomes a [Durable Object](https://developers.cloudflar
 
 ## What it does not do
 
-- **Bindings in `<head>`, and a common layout**: [planned](https://github.com/wcstack/app-server/blob/main/docs/roadmap.md). An app of the four files has one page, `/`; what is after the `?` reaches the page, `room` and the drawing (`/?board=home`).
-- **Compress pages, `state.js`, or what is in `public/`.** Put a proxy or a CDN that compresses in front. `/wcs-client.js` is sent compressed (56 KB with Brotli, 64 KB with gzip, 180 KB as it is). In the address that `index.html` asks for it with, `start` puts a mark of its content (`?v=…`), so a browser does not ask again until there is another version. On Cloudflare Workers there is no mark, and Cloudflare in front of it compresses.
+- **Give an app of the four files a second page.** It has one, `/`; what is after the `?` reaches the page, `room` and the drawing (`/?board=home`).
+- **Compress pages, `state.js`, or what is in `public/`.** Put a proxy or a CDN that compresses in front. `/wcs-client.js` is sent compressed (57 KB with Brotli, 65 KB with gzip, 184 KB as it is). In the address that `index.html` asks for it with, `start` puts a mark of its content (`?v=…`), so a browser does not ask again until there is another version. On Cloudflare Workers there is no mark, and Cloudflare in front of it compresses.
 - **Limit the memory of `mode: "single"`.** Each visitor who has changed something has a state of their own in memory, about 100 KB in `examples/cart`, for 30 minutes after they have left. There may be 10,000 at once, so count on up to 1 GB. No setting changes either number yet.
 - One server for each `data/`. Two may overlap while one replaces the other.
 - PostgreSQL and buckets have been tried on one machine, the buckets with programs that speak like the three storages. No cloud has been tried yet.

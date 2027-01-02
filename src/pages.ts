@@ -1,5 +1,6 @@
 /** The pages: index.html, or those of pages/, where a directory is a part of the address and `[name]` is one that says which room. */
 import { parse } from "parse5";
+import { formsOf, type Ask } from "./forms.js";
 import { ROOM } from "./place.js";
 
 /** A `<wcs-state src>` of a page. */
@@ -23,10 +24,17 @@ export interface PageHtml {
   /** ... and the address itself, where there is but one. */
   path: string | null;
   states: Put[];
-  head: string;
-  tail: string;
-  /** The body. `mark`: a text that is nowhere else: what is different each time the page is drawn is found again by it. */
-  body(mark: string): string;
+  /** What a form of it may ask for, by the value of its `wcs-command`. */
+  asks: Map<string, Ask>;
+  /** The page as it is written. */
+  html: string;
+  /**
+   * What is drawn: what has a binding in the head, and the body. `mark`: a text that is nowhere else: what is different each time the
+   * page is drawn is found again by it.
+   */
+  drawn(mark: string): string;
+  /** The page, with what became of that. */
+  whole(drawn: string, mark: string): string;
 }
 const PARAM = /^\[([\w-]+)\]$/;
 
@@ -50,6 +58,15 @@ export function pageOf(dir: string, html: string, rooms: { has(kind: string): bo
     body = root.childNodes.find((n: any) => n.tagName === "body"),
     { startTag, endTag } = body?.sourceCodeLocation ?? {};
   if (!startTag || !endTag) return no("no <body> … </body>");
+  if (root.attrs.some((a: any) => a.name === "data-wcs")) no("<html data-wcs>: what has a binding is in <head> or in <body>");
+  const head = root.childNodes.find((n: any) => n.tagName === "head"),
+    bound: { startOffset: number; endOffset: number }[] = [];
+  for (const [n, within] of elements(head)) {
+    if (n.tagName === "title" && n.childNodes.some((c: any) => c.value.includes("{{"))) no('<title>: {{ }} is not read in <head>: <title data-wcs="textContent: …">');
+    if (!n.attrs.some((a: any) => a.name === "data-wcs")) continue;
+    if (within || n.tagName === "template") no("<template data-wcs> in <head>: there are no lists and no branches there. Give an element a value: <meta data-wcs=\"attr.content: …\">");
+    bound.push(n.sourceCodeLocation);
+  }
   const from: number = startTag.endOffset,
     way = dir.split("/").filter(Boolean),
     states: Put[] = [],
@@ -61,12 +78,23 @@ export function pageOf(dir: string, html: string, rooms: { has(kind: string): bo
       way,
       path: way.some((w) => PARAM.test(w)) ? null : `/${way.join("/")}`,
       states,
-      head: html.slice(0, from),
-      tail: html.slice(endTag.startOffset),
-      body: (mark) => other.reduce((s, [from, to, text]) => s.slice(0, from) + text(mark) + s.slice(to), text),
+      asks: new Map(),
+      html,
+      drawn: (mark) => bound.map((b) => html.slice(b.startOffset, b.endOffset) + endOf(mark)).join("") + other.reduce((s, [from, to, text]) => s.slice(0, from) + text(mark) + s.slice(to), text),
+      whole(drawn, mark) {
+        const parts = drawn.split(endOf(mark));
+        let out = "",
+          at = 0;
+        bound.forEach((b, i) => {
+          out += html.slice(at, b.startOffset) + parts[i];
+          at = b.endOffset;
+        });
+        return out + html.slice(at, from) + parts[bound.length] + html.slice(endTag.startOffset);
+      },
     };
   if (!rooms) {
     states.push({ kind: null, src: null, room: null, mount: null, file: null });
+    page.asks = formsOf(body, states, no);
     return page;
   }
   const names = way.flatMap((w) => PARAM.exec(w)?.[1] ?? (/^[\w-]+$/.test(w) ? [] : no(`"${w}": a directory of pages/ is a part of an address (letters, digits, - and _), or [name]`)));
@@ -108,8 +136,57 @@ export function pageOf(dir: string, html: string, rooms: { has(kind: string): bo
   }
   if (mounted && first === null) no(`mount= is a place in the page's state, and there is none: <wcs-state src="./state.js">, or <wcs-state json="{}">`);
   for (const n of names) if (!states.some((s) => s.room === `{${n}}`)) no(`[${n}] is read by nobody: <wcs-state src="/rooms/…" room="{${n}}">`);
+  page.asks = formsOf(body, states, no);
   return page;
 }
+const endOf = (mark: string): string => `<!--${mark}-->`;
+
+/** What one page has once: what it says itself takes the place of what app.html says. */
+function onceOf(n: any): string | null {
+  const a: Record<string, string> = Object.fromEntries((n.attrs ?? []).map((a: any) => [a.name, a.value]));
+  if (n.tagName === "title" || n.tagName === "base") return n.tagName;
+  if (n.tagName === "link" && a.rel?.toLowerCase() === "canonical") return "canonical";
+  if (n.tagName !== "meta") return null;
+  const name = a.name ?? a.property ?? a["http-equiv"];
+  return "charset" in a ? "charset" : name === undefined ? null : `meta ${name.toLowerCase()}`;
+}
+/**
+ * A page without a `<body>` is put into app.html, where that has its `<slot>`: what it begins with and belongs in a head (title, meta, link,
+ * style, script) goes there. One that has a `<body>` is whole, and stays as it is (null).
+ */
+export function framed(outer: string, html: string, file: string): string | null {
+  const no = (file: string, why: string): never => {
+      throw new Error(`${file}: ${why}`);
+    },
+    read = (html: string): { head: any; body: any } => {
+      const root = (parse(html, { sourceCodeLocationInfo: true }).childNodes as any[]).find((n) => n.tagName === "html"),
+        of = (name: string): any => root.childNodes.find((n: any) => n.tagName === name);
+      return { head: of("head"), body: of("body") };
+    },
+    page = read(html);
+  if (page.body?.sourceCodeLocation?.startTag) return null;
+  const all = [...page.head.childNodes, ...(page.body?.childNodes ?? [])].filter((n) => n.sourceCodeLocation),
+    // (a list may be the first thing of a page, and a parser takes a <template> for a part of the head)
+    first = all.findIndex((n) => n.parentNode !== page.head || n.tagName === "template"),
+    heads = (first < 0 ? all : all.slice(0, first)).filter((n) => n.tagName),
+    from = first < 0 ? html.length : all[first].sourceCodeLocation.startOffset,
+    cut = (n: any): string => html.slice(n.sourceCodeLocation.startOffset, n.sourceCodeLocation.endOffset);
+  if (first >= 0 && all.slice(first).some((n) => n.tagName === "title")) no(file, "<title> comes before what the page shows");
+  const { head, body } = read(outer),
+    end = head.sourceCodeLocation?.endTag ?? no("app.html", "no <head> … </head>"),
+    slots = [...elements(body)].filter(([n]) => n.tagName === "slot");
+  if (slots.length !== 1 || slots[0]![1]) no("app.html", "one <slot></slot> in its <body>, where the page goes");
+  const own = new Set(heads.map(onceOf)),
+    at = slots[0]![0].sourceCodeLocation,
+    edits: [from: number, to: number, text: string][] = [
+      ...head.childNodes.flatMap((n: any) => (onceOf(n) !== null && own.has(onceOf(n)) ? [[n.sourceCodeLocation.startOffset, n.sourceCodeLocation.endOffset, ""]] : [])),
+      [end.startOffset, end.startOffset, heads.map((n) => `${cut(n)}\n`).join("")],
+      [at.startOffset, at.endOffset, html.slice(from).trimEnd()],
+    ];
+  return edits.reduceRight((s, [from, to, text]) => s.slice(0, from) + text + s.slice(to), outer);
+}
+/** Whether a page that is sent as it is has something that would have to be drawn. */
+export const isDrawn = (html: string): boolean => [...elements(parse(html))].some(([n]) => n.tagName === "wcs-state" || n.attrs.some((a: any) => a.name === "data-wcs"));
 /** What was drawn, with the name of each room at its place. */
 export const unmarked = (html: string, mark: string, rooms: (string | null)[]): string =>
   html.replace(new RegExp(`(#?)${mark}(\\d+)\\.`, "g"), (_, src, i) => (src ? "" : rooms[i]!));

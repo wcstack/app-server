@@ -7,11 +7,13 @@ import { posix, resolve } from "node:path";
 import { compile } from "@wcstack/server-lite";
 import { createStateHub, type receiver, type StateHub } from "@wcstack/state/hub";
 import { createSync, type Sync, type SyncAccess, type Visit } from "@wcstack/sync";
+import { bodyOf } from "./components/webhook.js";
 import { type Cloud, type Core, empty, type Here, type Kind, type Linked, say, sleep, type Where } from "./base.js";
 import type { Databases } from "./components/database.js";
+import { type Ask, type Asked, askedOf, checked, FIELD } from "./forms.js";
 import { Addresses, type Markup, type Part, readMarkup, type Tags } from "./markup.js";
 import { type McpAccess, mcpOf, toolsOf } from "./mcp.js";
-import { keyOf, type PageHtml, pageOf, Pages, unmarked } from "./pages.js";
+import { keyOf, type PageHtml, pageOf, Pages, type Put, unmarked } from "./pages.js";
 import { Pace } from "./pace.js";
 import { inside, meet, overlap, ROOM } from "./place.js";
 import { fieldsOf } from "./shape.js";
@@ -230,6 +232,7 @@ function drawable({ kinds, pages, own }: Read): void {
         if (src !== addressOfState(kind, k.markup)) throw new Error(`<wcs-state src="${src}">: the state of rooms/${kind}/ is ${addressOfState(kind, k.markup)}`);
       }
       if (p.states.length) sheetOf(p, kinds, own);
+      for (const ask of p.asks.values()) checked(ask, kinds.find((k) => k.kind === p.states[ask.at]!.kind)!.access);
     } catch (e: any) {
       throw new Error(`${p.file}: ${e.message}`, { cause: e });
     }
@@ -246,11 +249,11 @@ function sheetOf(page: PageHtml, kinds: Said[], own: Map<string, object>): Sheet
     put = (values: (object | null)[]): void =>
       keys.forEach((key, i) => void (states[key] = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(firsts[i]), ...Object.getOwnPropertyDescriptors(values[i] ?? {}) })));
   put([]);
-  const sheet = compile(page.body(mark), { states: states as any });
+  const sheet = compile(page.drawn(mark), { states: states as any });
   return async (rooms, values) => {
     put(values);
     // (it takes what is in `states` before it waits for anything)
-    return unmarked(await sheet.render(), mark, rooms);
+    return page.whole(unmarked(await sheet.render(), mark, rooms), mark);
   };
 }
 /** `state` with `value` at a path, which may be inside of something: only that is made anew. */
@@ -386,6 +389,8 @@ interface Rooms {
   as(req: Request, room: string): Request;
   /** What a page is drawn with, as JSON: what is shared, as `v` has it, and the status. `search`: of the page's address. */
   values(v: Visited, search: string): Promise<string>;
+  /** A command that a form asked for. Gives what there is to tell who asked: null, it is done. */
+  command(v: Visited, asked: Asked): Promise<string | null>;
   door(req: Request, asked: Request, at: string, id: string | null): Promise<Response>;
   connect: Sync["connect"];
   /** What an agent asks for, where access.js has `mcp`. `asked` as for `door`. */
@@ -412,6 +417,8 @@ function longer(a: string | undefined, b: string): string {
 }
 /** Where a room that is elsewhere says what it has for a page, and what the address of that page ends with. */
 const VALUES = "/wcs-values",
+  /** ... and where it does what a form asks for. */
+  COMMAND = "/wcs-command",
   SEARCH = "wcs-search";
 /** The name of a room among those of all kinds. (Neither has a dot in it.) */
 const objectOf = (kind: string | null, room: string | null): string | null => (kind === null ? room : `${kind}.${room ?? ""}`);
@@ -512,6 +519,19 @@ async function roomsOf(one: Said, options: AppOptions, own: Map<string, (req: Re
         // (the rest whoever draws has from the state file)
         return hub.draw(v.user, { search }, () => JSON.stringify(Object.fromEntries(shared.map((name) => [name, o.state[name]]))));
       }),
+    async command(v, { name, args }) {
+      if (!(await pace.turn(v.user.id, JSON.stringify(args).length))) return "too much at once: try again later";
+      return sync.use(v.room, async (hub) => {
+        opened.get(v.room)!.visited();
+        try {
+          await hub.session(v.user).call(name, args);
+          return null;
+        } catch (e: any) {
+          // (what a page with a connection is told, too)
+          return String(e.message);
+        }
+      });
+    },
     async door(req, asked, at, id) {
       const v = await sync.visit(asked);
       if (v.status !== undefined || isNew(req, v)) return empty(v.status ?? 401);
@@ -577,6 +597,18 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
     return r ? [r, r.as(req, searchParams.get("room") ?? "")] : null;
   }
 
+  const roomOf = ({ room }: Put, names: Record<string, string>): string | null => (room?.startsWith("{") ? names[room.slice(1, -1)]! : room);
+  /** Something only the app itself asks of a room that is elsewhere. */
+  const elsewhere = (r: Rooms, v: Visited, as: Request, room: string | null, pathname: string, more: Record<string, string>, body?: string): Promise<Response> => {
+    const url = new URL(as.url),
+      headers = new Headers(as.headers);
+    url.pathname = pathname;
+    if (site) url.search = `?${new URLSearchParams({ kind: r.said.kind!, room: room ?? "" })}`;
+    // (those of the form's own body)
+    for (const h of ["content-length", "content-type", "content-encoding", "transfer-encoding"]) headers.delete(h);
+    for (const [k, is] of Object.entries(more)) headers.set(k, is);
+    return away!(objectOf(r.said.kind, v.room), new Request(url, { headers, ...(body === undefined ? {} : { method: "POST", body }) }));
+  };
   const sheets = new Map<PageHtml, Sheet>();
   /**
    * What each room of a page has for who asks; `null` for a state that is the page's alone. A room that may not be entered, or that cannot
@@ -584,7 +616,7 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
    * there is no other room.
    */
   async function gather(req: Request, page: PageHtml, names: Record<string, string>): Promise<{ rooms: (string | null)[]; values: (object | null)[]; cookie: string | undefined } | 401 | 403> {
-    const rooms = page.states.map(({ room }) => (room?.startsWith("{") ? names[room.slice(1, -1)]! : room)),
+    const rooms = page.states.map((s) => roomOf(s, names)),
       { search } = new URL(req.url),
       asks = page.states.map(({ kind, file }) => (file === null ? all.get(kind)! : null));
     let as = req,
@@ -606,10 +638,7 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
           const v = await (visits[i] ?? r.sync.visit(r.as(as, rooms[i] ?? "")));
           if (v.status !== undefined) return { why: v.status };
           if (!away) return { values: JSON.parse(await r.values(v, search)) };
-          const url = new URL(req.url);
-          url.pathname = VALUES;
-          if (site) url.search = `?${new URLSearchParams({ kind: r.said.kind!, room: rooms[i] ?? "" })}`;
-          const answer = await away(objectOf(r.said.kind, v.room), new Request(url, { headers: [...as.headers, [SEARCH, search]] }));
+          const answer = await elsewhere(r, v, as, rooms[i]!, VALUES, { [SEARCH]: search });
           if (answer.ok) return { values: (await answer.json()) as object };
           return { why: answer.status === 401 || answer.status === 403 ? answer.status : new Error(`a room answered ${answer.status}`) };
         } catch (e: any) {
@@ -636,15 +665,72 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
       }),
     };
   }
-  async function page(req: Request, page: PageHtml, names: Record<string, string>): Promise<Response> {
-    const html = (body: string, more: object = {}): Response => new Response(page.head + body + page.tail, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...more } });
-    if (!page.states.length) return html(page.body(""));
+  /** `told`: what a form asked for was not done, and why. */
+  async function page(req: Request, page: PageHtml, names: Record<string, string>, told?: { ask: Ask; why: string; typed: [path: string, text: string][] }): Promise<Response> {
+    // (one that is somebody's who signed in is not kept: after they signed out, Back would show it)
+    const kept = page.states.every((s) => s.file !== null || all.get(s.kind)!.said.browsers),
+      html = (text: string, more: object = {}): Response =>
+        new Response(text, { status: told ? 422 : 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": kept && !told ? "private, no-cache" : "no-store", ...more } });
+    if (!page.states.length) return html(page.html);
     const got = await gather(req, page, names);
-    if (got === 403) return say(403, "You may not enter here");
-    if (got === 401) return signIn ? empty(303, { location: signIn }) : say(401, "Sign in first");
+    if (typeof got === "number") return refusal(got);
+    if (told) {
+      const { at } = told.ask,
+        { first, state } = all.get(page.states[at]!.kind)!.said,
+        { status } = state.$remote;
+      if (!status) return say(422, told.why);
+      for (const [path, value] of [[`${status}.error`, told.why], ...told.typed] as const) {
+        const root = path.split(".")[0]!,
+          own = Object.getOwnPropertyDescriptor(first, root);
+        // (what the state works out is not written)
+        if (!own?.get) got.values[at] = { ...got.values[at], ...planted({ [root]: (got.values[at] as any)?.[root] ?? own?.value }, path, value) };
+      }
+    }
     let sheet = sheets.get(page);
     if (!sheet) sheets.set(page, (sheet = sheetOf(page, kinds, states)));
     return html(await sheet(got.rooms, got.values), got.cookie ? { "set-cookie": got.cookie } : {});
+  }
+  const refusal = (status: 401 | 403): Response => (status === 403 ? say(403, "You may not enter here") : signIn ? empty(303, { location: signIn }) : say(401, "Sign in first"));
+  /** A form of the page, sent by the browser itself: no script is needed. */
+  async function posted(req: Request, at: PageHtml, names: Record<string, string>): Promise<Response> {
+    if (!allowed(req)) return say(403, "another site");
+    const bytes = await bodyOf(req);
+    if (bytes instanceof Response) return bytes;
+    let form: FormData;
+    try {
+      form = await new Response(new Uint8Array(bytes), { headers: { "content-type": req.headers.get("content-type") ?? "" } }).formData();
+    } catch {
+      return say(400, "not a form");
+    }
+    // (a browser can ask for no other than the page has)
+    const ask = at.asks.get(String(form.get(FIELD)));
+    if (!ask) return say(400, "no such command on this page");
+    const r = all.get(at.states[ask.at]!.kind)!,
+      room = roomOf(at.states[ask.at]!, names),
+      // (without the body, which is read)
+      asks = same(new Request(req.url, { headers: req.headers }), req),
+      v = await r.sync.visit(r.as(asks, room ?? ""));
+    if (v.status !== undefined) return refusal(v.status);
+    const asked = askedOf(ask, form, r.said.access),
+      as = isNew(asks, v) ? having(asks, v.cookie!.split(";")[0]!) : asks;
+    let why: string | null;
+    if (away) {
+      const answer = await elsewhere(r, v, as, room, COMMAND, { "content-type": "application/json" }, JSON.stringify(asked));
+      if (!answer.ok) throw new Error(`a room answered ${answer.status}`);
+      why = ((await answer.json()) as { why: string | null }).why;
+    } else why = await r.command(v, asked);
+    const { pathname, search } = new URL(req.url);
+    // (so that to load it again is not to send it again)
+    if (why === null) return empty(303, { location: pathname + search, ...(v.cookie ? { "set-cookie": v.cookie } : {}) });
+    return page(as, at, names, {
+      ask,
+      // (the hub counts them, and the form has names)
+      why: why.replace(/^args\.(\d+)/, (_, i) => ask.args[i]!),
+      typed: ask.typed.flatMap(([name, path]) => {
+        const is = form.get(name);
+        return typeof is === "string" ? [[path, is]] : [];
+      }),
+    });
   }
   const DOOR = site ? null : /^(\/[\w-]+)(?:\/([^/]+))?$/;
   /** A tag's address for who may enter the room, and what comes after it. */
@@ -666,10 +752,11 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
     // (any name can be made to lead here: a page of that name would then be this very site to the browser)
     if (!names.has(req.headers.get("host") ?? host)) return say(421, "not a name of this site (ORIGINS)");
     if (ended) return empty(503, { "retry-after": "1" });
-    if (options.on.only && pathname === VALUES) {
+    if (options.on.only && (pathname === VALUES || pathname === COMMAND)) {
       const to = called(req),
         v = to && (await to[0].sync.visit(to[1]));
       if (!v || v.status !== undefined) return empty(v?.status ?? 403);
+      if (pathname === COMMAND) return Response.json({ why: await to![0].command(v, (await req.json()) as Asked) });
       return new Response(await to![0].values(v, req.headers.get(SEARCH) ?? ""), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     if (away && hooks.has(pathname)) return away(objectOf(kinds.find((k) => k.markup.parts.some((p) => p.attrs.url === pathname))!.kind, null), req);
@@ -691,7 +778,10 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
       }
       return door.r.door(req, door.r.as(req, door.name), door.at, id);
     }
-    if (!reads) return empty(405);
+    if (!reads) {
+      const to = req.method === "POST" && pages.find(pathname);
+      return to && to.page.asks.size ? posted(req, to.page, to.names) : empty(405);
+    }
     if (pathname === "/" && !site) return page(req, pages.all[0]!, {});
     const sent = pathname === "/" ? null : file(pathname, req);
     if (sent || !site) return sent ?? empty(404);

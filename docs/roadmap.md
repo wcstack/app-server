@@ -75,7 +75,7 @@ The hardest step: wcstack has to change. **Its prototype begins beside 0.4.**
 
 **What came of it (2027-01-02):** 1 holds: `core.min.js` is 20,473 bytes, as before. 2 holds (`/desk` of `examples/board`). 3, with rooms of 100 rows: 12.1 ms became 15.8 ms in `wrangler dev` (1.3 times), and 2.2 ms 3.5 ms on Node.js (1.6 times). **It has not been measured at the real Cloudflare yet.**
 
-### 0.6 Whole as a document
+### 0.6 Whole as a document (done)
 
 - Bindings in `<head>`. The server draws `<title>` and `<meta>` with what draws the rest today, and the page binds `<head>` through the binder.
 - The layout in `app.html`.
@@ -85,6 +85,8 @@ The hardest step: wcstack has to change. **Its prototype begins beside 0.4.**
 - An example that keeps a draft (`sessionStorage`), which an MPA loses when the page is left.
 
 **Done when:** reading and posting work with JavaScript off, and `curl` shows the title, OGP and 404.
+
+**Decided (2027-01-02):** a page behind a sign-in stays `no-store`: that somebody sees the old screen after a sign-out is worse than loading it anew at each Back. Only a page that is nobody's became `private, no-cache`. A form is sent to its own page, with the command that its button names (`wcs-command`).
 
 ### 0.7 Send only what is needed
 

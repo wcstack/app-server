@@ -20,6 +20,9 @@ export default defineState({
   get board() {
     return this.sync?.user?.board ?? "";
   },
+  get heading() {
+    return `Board ${this.board}`;
+  },
   // for the page's convenience only: the server decides
   get isAdmin() {
     return this.sync?.user?.role === "admin";
@@ -33,11 +36,19 @@ export default defineState({
   get "files.*.url"() {
     return `${this.sync?.user?.at}/files/${this["files.*.id"]}`;
   },
+  // (what is being written is still there after a look at another page. The server runs this, too, when it draws: there is no document)
+  $connectedCallback() {
+    if (typeof document !== "undefined") this.draft = sessionStorage.getItem("draft") ?? this.draft;
+  },
+  keep(event) {
+    sessionStorage.setItem("draft", event.target.value);
+  },
   add() {
     const title = this.draft.trim();
     if (!title) return;
     this.cards = this.cards.concat({ id: crypto.randomUUID(), title, owner: this.me, done: false });
     this.draft = "";
+    sessionStorage.removeItem("draft");
   },
   remove(event, i) {
     this.cards = this.cards.toSpliced(i, 1);

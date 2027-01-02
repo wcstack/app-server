@@ -2,6 +2,17 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## 0.6.0
+
+- **Bindings in `<head>`**: `<title data-wcs="textContent: heading">`, `<meta property="og:title" data-wcs="attr.content: heading">`. The server draws them, and the page goes on with them.
+- **A common layout**: `app.html`, with a `<slot></slot>` where a page goes. A page of `pages/` without a `<body>` goes into it.
+- **Forms that need no script**: `<button name="wcs-command" value="addCard(title)">` in a `<form method="post">` runs a command of access.js. The values are read as its `args` say, who may do it is decided as before, and the answer is 303 to the same page, or the page with the reason (422).
+- A page that is nobody's (no room, or only rooms of `mode: "single"` with `authenticate: false`) is `private, no-cache` now, and Back finds it as it was. Pages for who is signed in stay `no-store`.
+- A page that the browser draws ahead (`prerender`) connects when somebody looks at it.
+- `examples/board` has a layout, its name in `<title>`, forms that need no script, and keeps what is half typed.
+
+README, "The page as a document".
+
 ## 0.5.0
 
 - **Several rooms on one page**: `<wcs-state mount="red" src="/rooms/board/state.js" room="red">`. Each has its own connection and its own `status`; one that is refused or cut off leaves the others as they are. A room's state.js is used as it is. README, "Several rooms on one page".
