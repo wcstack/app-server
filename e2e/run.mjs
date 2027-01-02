@@ -466,6 +466,8 @@ async function cloud(name) {
 async function asleep(server) {
   const a = await person(server),
     links = [];
+  // (the connection of the first load is there before the counting starts)
+  await a.live();
   a.page.on("websocket", (w) => links.push(w));
   await a.page.reload();
   await a.live();
