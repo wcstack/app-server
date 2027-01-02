@@ -1,6 +1,6 @@
 {
   "name": "@wcstack/app-server",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "A whole web app from server.html, index.html, state.js and access.js: the server's side written as bindings, with @wcstack/state.",
   "type": "module",
   "exports": {

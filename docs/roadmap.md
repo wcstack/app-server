@@ -88,12 +88,14 @@ The hardest step: wcstack has to change. **Its prototype begins beside 0.4.**
 
 **Decided (2027-01-02):** a page behind a sign-in stays `no-store`: that somebody sees the old screen after a sign-out is worse than loading it anew at each Back. Only a page that is nobody's became `private, no-cache`. A form is sent to its own page, with the command that its button names (`wcs-command`).
 
-### 0.7 Send only what is needed
+### 0.7 Send only what is needed (done)
 
 - Each room is either connected, or only read when the page is asked for.
 - A page gets the add-ons it uses (wcstack's split build).
 
 **Done when:** a page that shares nothing gets neither a WebSocket nor the code that syncs.
+
+**Decided (2027-01-02):** the page says `connect="no"` of a room that is not to connect; a room without it connects as before. Nobody has to choose the parts: the server reads them from what the states declare and from the markup. The small add-ons that any page may need are not split. A page without a connection went from 57 KB with Brotli to 34 KB, and one with a connection to 49 KB.
 
 Pages fixed at build time, and a cache of what was drawn, were taken out. What differs from person to person could be given to the wrong one, and no app has asked for it yet.
 

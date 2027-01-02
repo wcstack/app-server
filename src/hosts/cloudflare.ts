@@ -8,6 +8,7 @@
 import { DurableObject, env } from "cloudflare:workers";
 import { Socket } from "@wcstack/sync";
 import { type App, type AppOptions, createApp, type Platform } from "../app.js";
+import type { Parts } from "../parts.js";
 import { FRAME, ONE } from "../base.js";
 import { components } from "../components/cloudflare.js";
 import { hold } from "../components/intake.js";
@@ -25,6 +26,8 @@ export interface Program {
   texts: Record<string, string>;
   /** The addresses of what the browser may have as it is. */
   files: string[];
+  /** The parts of the page's script. */
+  parts?: Parts | undefined;
 }
 // (all rooms of a program that happen to be in one place have 128 MB together)
 hold.most = 24 << 20;
@@ -46,7 +49,7 @@ function tell(code: number): Response {
   return new Response(null, { status: 101, webSocket: page } as ResponseInit);
 }
 
-export function onCloudflare({ server, index, site, modules, texts, files }: Program): { worker: { fetch(req: Request): Promise<Response> }; Room: typeof DurableObject } {
+export function onCloudflare({ server, index, site, modules, texts, files, parts }: Program): { worker: { fetch(req: Request): Promise<Response> }; Room: typeof DurableObject } {
   const known = new Set(files);
   function open(room: string | null, on: Pick<Platform, "sqlite" | "away" | "only" | "clock" | "command">): Promise<App> {
     const { ORIGINS } = process.env;
@@ -63,6 +66,7 @@ export function onCloudflare({ server, index, site, modules, texts, files }: Pro
       file: (pathname, req) => (known.has(pathname) ? env.ASSETS.fetch(req) : null),
       // (nobody could do it by hand, room by room; and nothing that is there is changed)
       develop: true,
+      parts,
       recheck: number("RECHECK", 5000),
       on: {
         ...on,

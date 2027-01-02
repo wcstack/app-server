@@ -2,6 +2,13 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## 0.7.0
+
+- **A page that does not connect**: `<wcs-state src="/rooms/board/state.js" room="{board}" connect="no">`. It has what the room had when it was drawn, and no connection. Who may see it is decided as before. README, "A page that does not connect".
+- **A page is sent the parts of the script it uses.** In `start` and at Cloudflare `/wcs-client.js` is split: 34 KB with Brotli where no room connects, 49 KB where one does (it was 57 KB for every page). `dev` still has one file, with what helps to write the app.
+- `/wcs-client/` is an address of this package's own now: a file of `public/` under the same name as one of its parts is not sent.
+- `examples/board`: `/boards/red/print`, a page for paper.
+
 ## 0.6.0
 
 - **Bindings in `<head>`**: `<title data-wcs="textContent: heading">`, `<meta property="og:title" data-wcs="attr.content: heading">`. The server draws them, and the page goes on with them.

@@ -1,14 +1,15 @@
 /** An app in a directory, with what the environment says of it. */
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type AppOptions, sqlOf } from "./app.js";
 import { disk } from "./components/disk.js";
 import { components } from "./components/index.js";
 import { Links } from "./components/links.js";
-import { filesOf, markOf } from "./files.js";
+import { filesOf, markOf, PARTS, type Sent } from "./files.js";
 import { readMarkup, type Tags } from "./markup.js";
-import { addressOfFile, framed, isDrawn, pageOf } from "./pages.js";
+import { addressOfFile, framed, isDrawn, pageOf, stillOf } from "./pages.js";
+import type { Parts } from "./parts.js";
 import { ROOM } from "./place.js";
 
 /** Where it listens: this machine only, unless HOST says so (0.0.0.0 in a container). */
@@ -32,18 +33,28 @@ export function plainOf(origins: readonly string[]): string | null {
     : null;
 }
 /** (nothing else of the app's directory is sent) `states`: the state files, in `dir`, and the one address each has. */
-export function sentOf(dir: string, states: readonly string[], client = clientOf(false)): Map<string, string> {
-  const all = new Map([["/wcs-client.js", client]]);
+export function sentOf(dir: string, states: readonly string[], client = clientOf(false)): Map<string, Sent> {
+  const all = new Map<string, Sent>([["/wcs-client.js", client]]);
+  for (const name of new Set(Object.values(partsOf(client) ?? {}).flat())) all.set(PARTS + name, join(dirname(client), "client", name));
   for (const state of states) {
     const file = join(dir, state),
       more = /^\s*(?:import\b\s*["'{*\w]|export\b[^"'`;]*\bfrom\s*["'])[^\n]*/m.exec(readFileSync(file, "utf8"));
     if (more) throw new Error(`${state}: a page cannot have what it imports, it is one file: ${more[0].trim()}`);
-    all.set(state.startsWith("pages/") ? addressOfFile(state) : decodeURIComponent(new URL(state, "http://localhost/").pathname), file);
+    const at = state.startsWith("pages/") ? addressOfFile(state) : decodeURIComponent(new URL(state, "http://localhost/").pathname);
+    all.set(at, file);
+    // (the same without its connection, for a page that says connect="no")
+    if (state.startsWith("rooms/"))
+      all.set(stillOf(at), { text: `import state from ${JSON.stringify(`./${at.split("/").pop()}`)};\nconst { $remote, ...rest } = Object.getOwnPropertyDescriptors(state);\nexport default Object.defineProperties({}, rest);\n` });
   }
   return all;
 }
 /** The page's script: for who writes the app there is more in it. */
-const clientOf = (develop: boolean): string => fileURLToPath(new URL(develop ? "./client-dev.js" : "./client.js", import.meta.url));
+export const clientOf = (develop: boolean): string => fileURLToPath(new URL(develop ? "./client-dev.js" : "./client.js", import.meta.url));
+/** The parts of it, as build-client.mjs wrote them down; `dev` has one file with everything. */
+export function partsOf(client: string): Parts | undefined {
+  const list = client.replace(/\.js$/, ".json");
+  return existsSync(list) ? JSON.parse(readFileSync(list, "utf8")) : undefined;
+}
 /** `index`, which asks for this very script: a browser that has it does not ask again at each page. */
 export function marked(index: string, client: string): string {
   return existsSync(client) ? index.replace(/(\s(?:src|href)=(["']))\/wcs-client\.js(?=\2)/g, `$1/wcs-client.js?v=${markOf(readFileSync(client))}`) : index;
@@ -107,6 +118,7 @@ export function optionsOf(dir: string, develop: boolean, client = clientOf(devel
     origins: originsOf(process.env.ORIGINS, HOST, PORT),
     file: filesOf(join(dir, "public"), sentOf(dir, states, client), develop),
     develop,
+    parts: partsOf(client),
     on: { components, sqlite: disk, links: () => new Links() },
     recheck: +(process.env.RECHECK ?? 30_000),
   };

@@ -120,6 +120,7 @@ async function person(server, path = "/", context) {
 /** One page with three rooms: two that may be entered, one that may not. Gives what went wrong in it. */
 async function desk(server, ann, bob) {
   const page = await bob.context.newPage(),
+    meanwhile = `meanwhile ${Date.now()}`,
     wrong = [];
   page.on("pageerror", (e) => wrong.push(e.message));
   page.on("console", (m) => m.type() === "error" && !/favicon/.test(m.location().url) && wrong.push(m.text()));
@@ -167,12 +168,12 @@ async function desk(server, ann, bob) {
   await page.locator("#memo").blur();
   await until("the memo of the desk", async () => (await values(bob.page, "#memo"))[0] === "while red is away");
   assert.equal(await text("#mine-sync"), "live");
-  await ann.page.fill("#draft", "meanwhile");
+  await ann.page.fill("#draft", meanwhile);
   await ann.page.click("#add");
   await nap(300);
-  assert.equal((await titles("#red")).includes("meanwhile"), false);
+  assert.equal((await titles("#red")).includes(meanwhile), false);
   cut = false;
-  await until("red to be back", async () => (await text("#red-sync")) === "live" && (await titles("#red")).includes("meanwhile"), 20_000);
+  await until("red to be back", async () => (await text("#red-sync")) === "live" && (await titles("#red")).includes(meanwhile), 20_000);
   await page.close();
   return wrong.filter((w) => !/WebSocket/.test(w));
 }
@@ -366,7 +367,23 @@ const apps = {
     const more = await desk(server, ann, bob);
     await ann.page.click("form button");
     await ann.page.waitForURL(/sign-in\.html$/);
-    return [...[ann, bob, cho].flatMap((p) => p.wrong).filter((w) => !/status of 415/.test(w)), ...more];
+    const wrong = [...[ann, bob, cho].flatMap((p) => p.wrong).filter((w) => !/status of 415/.test(w)), ...more];
+    // for the app's users a page has the parts of the script that it uses (at Cloudflare it was so all along)
+    if (!(server instanceof Cloud)) {
+      await Promise.all([ann, bob, cho].map((p) => p.page.close()));
+      assert.equal(await server.stop(), 0);
+      await server.start("start");
+    }
+    const [dan, eve] = [await enter("ann"), await enter("bob")];
+    await still(server, dan);
+    // (the memo as it was)
+    await eve.page.goto(server.at);
+    await eve.live();
+    await eve.page.fill("#memo", "for bob");
+    await eve.page.locator("#memo").blur();
+    await until("the memo to be kept", async () => (await (await eve.context.request.get(server.at)).text()).includes("for bob"));
+    wrong.push(...(await desk(server, dan, eve)), ...dan.wrong, ...eve.wrong);
+    return wrong;
   },
   async cart(server) {
     await server.start("dev");
@@ -426,6 +443,34 @@ const change = (dir, ...pairs) => {
   }
   writeFileSync(file, html);
 };
+/** A page that says connect="no": what there is when it is drawn, and neither a connection nor the script for one. */
+async function still(server, who) {
+  const p = await who.context.newPage(),
+    wrong = [],
+    asked = [];
+  let sockets = 0;
+  p.on("pageerror", (e) => wrong.push(String(e)));
+  p.on("console", (m) => m.type() === "error" && wrong.push(m.text()));
+  p.on("request", (r) => asked.push(new URL(r.url()).pathname));
+  p.on("websocket", () => sockets++);
+  await p.goto(`${server.at}/boards/red`);
+  await p.click("#print");
+  await p.waitForURL(/\/boards\/red\/print$/);
+  asked.length = sockets = 0;
+  await p.reload();
+  await p.waitForLoadState("networkidle");
+  assert.equal(await p.textContent("#sync"), "drawn");
+  assert.equal(await p.textContent("h1"), "Board red");
+  assert.equal(await p.textContent("#notice"), "from ann");
+  assert((await p.locator("#cards .title").allTextContents()).includes("from an agent"));
+  // (the page is alive: its state is there)
+  assert.equal(await p.evaluate(() => document.querySelector("wcs-state").connectedCallbackPromise.then(() => "up")), "up");
+  assert.equal(sockets, 0);
+  assert(asked.some((a) => a.startsWith("/wcs-client/")), "the script is in parts");
+  assert.deepEqual(asked.filter((a) => /remote/.test(a)), []);
+  assert.deepEqual(wrong, []);
+  await p.close();
+}
 /** The board with its list of files in PostgreSQL, and the files in a bucket. */
 async function bucket(runtime) {
   const { url, end } = await database(`e2e_${process.pid}_${runtime}`),

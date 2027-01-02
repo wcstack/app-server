@@ -33,7 +33,7 @@ const TAKEN = ["/", "/wcs-state", "/wcs-health", "/wcs-client.js"];
  * The addresses there are. `door`: what comes after it is its own, too. False: it is not one (`/hooks/orders`), or another has it.
  */
 export class Addresses {
-  private readonly all = new Map<string, boolean>(TAKEN.map((p) => [p, false]));
+  private readonly all = new Map<string, boolean>([...TAKEN.map((p): [string, boolean] => [p, false]), ["/wcs-client", true]]);
   add(path: string, door: boolean): boolean {
     const first = `/${path.split("/")[1]}`;
     if (!(door ? /^\/[\w-]+$/ : /^\/[\w-]+(\/[\w-]+)*$/).test(path) || this.all.has(path) || this.all.get(first)) return false;

@@ -23,6 +23,8 @@ const TYPES: Record<string, string> = {
   ".wasm": "application/wasm",
   ".webmanifest": "application/manifest+json",
 };
+/** Where the parts of this package's script are: each has the mark of its content in its name. */
+export const PARTS = "/wcs-client/";
 /** Another one for each content. */
 export const markOf = (body: Uint8Array): string => createHash("sha256").update(body).digest("base64url").slice(0, 22);
 /** Whether who asks can read `how`. */
@@ -31,9 +33,11 @@ const takes = (req: Request, how: string): boolean =>
     const [name, ...q] = e.split(";").map((p) => p.trim().toLowerCase());
     return name === how && !q.some((p) => /^q=0(?:\.0*)?$/.test(p));
   });
+/** A file, or what is sent instead of one. */
+export type Sent = string | { text: string };
 /** Address → file. */
-export function listOf(dir: string, only: Map<string, string>): Map<string, string> {
-  const all = new Map<string, string>();
+export function listOf(dir: string, only: Map<string, Sent>): Map<string, Sent> {
+  const all = new Map<string, Sent>();
   const walk = (at: string, url: string): void => {
     for (const e of readdirSync(at, { withFileTypes: true })) {
       // (`.git`, `.env`; and a link leads elsewhere)
@@ -51,8 +55,8 @@ export function listOf(dir: string, only: Map<string, string>): Map<string, stri
  * it. `develop`: a file that was put there since is found, too. A file of `only` may have itself beside it, compressed (`.br`, `.gz`).
  * Asked for with the mark of what it has (`?v=…`) it need not be asked for again.
  */
-export function filesOf(dir: string, only: Map<string, string>, develop: boolean): (pathname: string, req: Request) => Response | null {
-  const list = (): Map<string, string> => listOf(dir, only);
+export function filesOf(dir: string, only: Map<string, Sent>, develop: boolean): (pathname: string, req: Request) => Response | null {
+  const list = (): Map<string, Sent> => listOf(dir, only);
   let all = list();
   return (asked, req) => {
     let pathname: string;
@@ -62,18 +66,19 @@ export function filesOf(dir: string, only: Map<string, string>, develop: boolean
       return null;
     }
     if (develop && !all.has(pathname)) all = list();
-    const file = all.get(pathname);
-    if (file === undefined || !statSync(file, { throwIfNoEntry: false })?.isFile()) return null;
-    const plain = readFileSync(file),
+    const sent = all.get(pathname),
+      file = typeof sent === "string" ? sent : "";
+    if (sent === undefined || (file && !statSync(file, { throwIfNoEntry: false })?.isFile())) return null;
+    const plain = typeof sent === "string" ? readFileSync(file) : Buffer.from(sent.text),
       mark = markOf(plain),
-      how = only.has(pathname) ? ([["br", ".br"], ["gzip", ".gz"]] as const).filter(([, end]) => existsSync(file + end)) : [],
+      how = file && only.has(pathname) ? ([["br", ".br"], ["gzip", ".gz"]] as const).filter(([, end]) => existsSync(file + end)) : [],
       [name, end] = how.find(([name]) => takes(req, name)) ?? [],
       body = end ? readFileSync(file + end) : plain,
       etag = `"${mark}${name ? `-${name}` : ""}"`,
       headers = {
-        "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream",
+        "content-type": TYPES[extname(file || pathname).toLowerCase()] ?? "application/octet-stream",
         "x-content-type-options": "nosniff",
-        "cache-control": new URL(req.url).searchParams.get("v") === mark ? "public, max-age=31536000, immutable" : "no-cache",
+        "cache-control": new URL(req.url).searchParams.get("v") === mark || (only.has(pathname) && pathname.startsWith(PARTS)) ? "public, max-age=31536000, immutable" : "no-cache",
         ...(how.length ? { vary: "accept-encoding" } : {}),
         ...(name ? { "content-encoding": name } : {}),
         etag,
