@@ -11,6 +11,7 @@ The ways are those of [wcstack](https://github.com/wcstack/wcstack), as far as t
 | Random inputs | `*.property.test.ts` | each pull request, the same inputs each time; new ones once a week |
 | The changed lines, broken on purpose | `.github/workflows/mutation.yml` | each pull request that changes `src/`; it never fails one |
 | The examples in a real browser, and the packed package | `e2e/` | each pull request; on the newest Node.js, Bun, Deno and browser once a week |
+| What users get: no dependency with a known vulnerability | `.github/workflows/audit.yml` | once a week; a finding opens an issue |
 
 ## Every short sequence
 
