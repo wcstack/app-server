@@ -149,7 +149,7 @@ it("始まるときに、全部のページと部屋を見る", async () => {
     [{ [at.file]: ofBoard().replace("board/state.js", "nobody/state.js") }, /there is no rooms\/nobody\//],
     [{ [at.file]: ofBoard().replace("board/state.js", "board/stat.js") }, /src="\/rooms\/board\/stat\.js">: the state of rooms\/board\/ is \/rooms\/board\/state\.js/],
     [{ [at.file]: ofBoard().replace("for: items", "for: items|nothing") }, /pages\/boards\/\[board\]\/index\.html: /],
-    [{ [at.file]: ofBoard().replace("</b>", '</b><div><wcs-state src="/rooms/me/state.js"></wcs-state></div>') }, /more than one room/],
+    [{ [at.file]: ofBoard().replace("</b>", '</b><div><wcs-state src="/rooms/me/state.js"></wcs-state></div>') }, /a page has one state, and the others have a place in it: mount=/],
     [{ "pages/boards/[other]/index.html": ofBoard("{other}") }, /are at one address/],
     [{ "pages/boards/first/index.html": ofBoard().replace(' room="{board}"', "") }, /needs room=/],
     [{ "pages/index.html": ofBoard("x").replace("rooms/board", "rooms/me") }, /there is only one for who asks/],
@@ -200,7 +200,7 @@ it("住所の並び: 書かれた名前が先。一つの部分は一つの部�
     all = new Pages([p("[x]/b", "{x}"), p("a/[y]", "{y}"), p("a/b"), p(""), p("z_/[y]", "{y}")]),
     at = (path: string): [string, string] | null => {
       const f = all.find(path);
-      return f && [f.page.file, f.room];
+      return f && [f.page.file, Object.values(f.names).join()];
     };
   expect(at("/")).toEqual(["", ""]);
   expect(at("/a/b")).toEqual(["a/b", ""]);

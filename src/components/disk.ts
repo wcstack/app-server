@@ -28,6 +28,7 @@ function connect(file: string): Database {
 export const disk: Databases = {
   own: "",
   place: (path, where, no) => place(path, where, null, false, no),
+  base: (file) => file,
   exists: existsSync,
   look: (file) => connect(existsSync(file) ? file : ":memory:"),
   say: (what) => console.info(what),

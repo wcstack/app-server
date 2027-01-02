@@ -5,5 +5,5 @@
     "types": ["node"], "noEmit": true,
     "paths": { "@wcstack/app-server": ["../src/exports.ts"] }
   },
-  "include": ["*/*.js", "*/rooms/*/*.js"]
+  "include": ["*/*.js", "*/rooms/*/*.js", "*/pages/**/*.js"]
 }

@@ -2,6 +2,18 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## 0.5.0
+
+- **Several rooms on one page**: `<wcs-state mount="red" src="/rooms/board/state.js" room="red">`. Each has its own connection and its own `status`; one that is refused or cut off leaves the others as they are. A room's state.js is used as it is. README, "Several rooms on one page".
+- **A state of the page alone**: `<wcs-state src="./state.js">`, a file beside its `index.html` in `pages/`.
+- The server asks each room for its values and draws once. At Cloudflare the Worker draws, and no longer the Durable Object.
+- **A change that touches several tables of one database is saved in one transaction** (SQLite, PostgreSQL, Cloudflare). Until now it was one after the other, and a process killed in between left the first only.
+- **`RECHECK` is 30 seconds now, not 5** (at Cloudflare it stays 5). Call `app.recheck()` where somebody signs out or is taken off a room: it looks at every connection at once, as before.
+- `authenticate` is called once for all connections of one browser when they are looked at again, and app.js's once for each page that is drawn. app.js's is no longer told the `room` in the address of its request.
+- In an app with `pages/`, `./….js` in `<wcs-state src>` is the file beside the page. It was an address in `public/`: write that as `/….js`.
+- `examples/board`: `/desk`, two boards and a memo on one page.
+- wcstack 5.7.0, for the page and the server. `wcs-validate --strict` of `@wcstack/lint` 5.7 reads the `server.html` beside a page, and passes on an app like these.
+
 ## 0.4.0
 
 - **Pages and rooms of their own: `pages/`, `rooms/` and app.js.** A page is a directory of `pages/` (`boards/[board]/index.html`), a kind of room one of `rooms/` with its own state.js, server.html and access.js, and a page says which room it shows: `<wcs-state src="/rooms/board/state.js" room="{board}">`. README, "More pages, more rooms". An app of four files runs as before.

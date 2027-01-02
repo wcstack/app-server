@@ -49,7 +49,7 @@ export class Ledger {
   /** Counts it, unless the room is full: on all servers together. */
   async begin(room: string | null, id: string, size: number, count: number, total: number): Promise<boolean> {
     let fits = false;
-    await this.link.together(null, async (run) => {
+    await this.link.together([], async (run) => {
       await run("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${this.name} ${room ?? ""}`]);
       const [{ n, all }] = (await run(`SELECT count(*) AS n, coalesce(sum(size), 0)::float8 AS all FROM "${this.name}" WHERE room = $1 AND NOT gone`, [room ?? ""])).rows as [any];
       fits = n < count && all + size <= total;

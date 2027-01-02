@@ -117,6 +117,65 @@ async function person(server, path = "/", context) {
   await page.goto(server.at + path);
   return { page, context, wrong, text: (s) => page.locator(s).allTextContents(), live: () => until(`${path} to be connected`, async () => (await page.locator("#sync").textContent()) === "live") };
 }
+/** One page with three rooms: two that may be entered, one that may not. Gives what went wrong in it. */
+async function desk(server, ann, bob) {
+  const page = await bob.context.newPage(),
+    wrong = [];
+  page.on("pageerror", (e) => wrong.push(e.message));
+  page.on("console", (m) => m.type() === "error" && !/favicon/.test(m.location().url) && wrong.push(m.text()));
+  const text = (s) => page.locator(s).textContent(),
+    titles = (s) => page.locator(`${s} .title`).allTextContents();
+  // (what is done to a connection on its way)
+  let red = null,
+    cut = false;
+  await page.routeWebSocket(/room=red/, (ws) => {
+    if (cut) return ws.close({ code: 4500 });
+    ws.connectToServer();
+    red = ws;
+  });
+  // what the server drew is on the screen before there is any script, and is taken over as it is
+  let go;
+  const held = new Promise((ok) => (go = ok));
+  await page.route(/wcs-client\.js/, async (r) => (await held, r.continue()));
+  await page.goto(`${server.at}/desk`, { waitUntil: "commit" });
+  await page.locator("#red li").first().waitFor();
+  const before = await titles("#red");
+  assert.ok(before.includes("from an agent"));
+  assert.equal(await text("#red-notice"), "from ann");
+  assert.equal(await text("#blue-sync"), "refused");
+  assert.equal(await text("#left"), String(before.length));
+  assert.equal(await page.locator("#memo").getAttribute("value"), "for bob");
+  await page.evaluate(() => document.querySelectorAll("li, .title, #red-notice, #left").forEach((e) => (e.drawn = true)));
+  go();
+  await until("the rooms of the desk", async () => (await text("#red-sync")) === "live" && (await text("#mine-sync")) === "live" && (await text("#blue-sync")) === "refused");
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll("li, .title, #red-notice, #left")].every((e) => e.drawn)), true);
+  assert.deepEqual(await titles("#red"), before);
+  // what is done in a room reaches it, and nobody else
+  await page.fill("#draft", "from the desk");
+  await page.click("#add");
+  await until("the card of the desk", async () => (await values(ann.page, "input.title")).includes("from the desk"));
+  await until("the count of the page", async () => (await text("#left")) === String(before.length + 1));
+  assert.equal(await page.locator("#blue li").count(), 0);
+  // (the page's own state)
+  await page.click("#hide");
+  assert.equal(await text("#hide"), "Show those done, too");
+  // one connection is cut: the other goes on, and what was said meanwhile is there when it is back
+  cut = true;
+  await red.close({ code: 4500 });
+  await until("red to be cut", async () => (await text("#red-sync")) !== "live");
+  await page.fill("#memo", "while red is away");
+  await page.locator("#memo").blur();
+  await until("the memo of the desk", async () => (await values(bob.page, "#memo"))[0] === "while red is away");
+  assert.equal(await text("#mine-sync"), "live");
+  await ann.page.fill("#draft", "meanwhile");
+  await ann.page.click("#add");
+  await nap(300);
+  assert.equal((await titles("#red")).includes("meanwhile"), false);
+  cut = false;
+  await until("red to be back", async () => (await text("#red-sync")) === "live" && (await titles("#red")).includes("meanwhile"), 20_000);
+  await page.close();
+  return wrong.filter((w) => !/WebSocket/.test(w));
+}
 /** A file that comes in two halves. */
 function sending(server) {
   let ok;
@@ -252,9 +311,10 @@ const apps = {
     const missing = await cho.context.request.get(`${server.at}/boards`);
     assert.equal(missing.status(), 404);
     assert.match(await missing.text(), /There is no such page/);
+    const more = await desk(server, ann, bob);
     await ann.page.click("form button");
     await ann.page.waitForURL(/sign-in\.html$/);
-    return [ann, bob, cho].flatMap((p) => p.wrong).filter((w) => !/status of 415/.test(w));
+    return [...[ann, bob, cho].flatMap((p) => p.wrong).filter((w) => !/status of 415/.test(w)), ...more];
   },
   async cart(server) {
     await server.start("dev");
@@ -406,6 +466,8 @@ async function cloud(name) {
 async function asleep(server) {
   const a = await person(server),
     links = [];
+  // (the connection of the first load is there before the counting starts)
+  await a.live();
   a.page.on("websocket", (w) => links.push(w));
   await a.page.reload();
   await a.live();

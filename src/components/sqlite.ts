@@ -1,7 +1,7 @@
-import type { Query, RowChanges } from "@wcstack/state/hub";
+import type { Joint, Query, RowChanges } from "@wcstack/state/hub";
 import { type Attrs, amount, Component, declare, type Here, refused, stale, type Where } from "../base.js";
 import { coding, type Column, filled, fitting, holding, indexesOf, keysOf, type Lacking, lacking, named, settle, type Spec } from "../tables.js";
-import { type Joined, nobody, type Statement } from "./database.js";
+import { type Database, type Databases, type Joined, nobody, type Statement } from "./database.js";
 
 interface Options extends Spec {
   file: string;
@@ -17,6 +17,32 @@ interface Statements {
   asked: Map<string, Statement>;
 }
 
+/** The tables of one database that a room has: what one change does to several of them is saved at once, by the connection of the first. */
+const joints = new WeakMap<Databases, Map<string, Joint>>();
+function jointOf(all: Databases, file: string): Joint {
+  let of = joints.get(all);
+  if (!of) joints.set(all, (of = new Map()));
+  const base = all.base(file);
+  let joint = of.get(base);
+  if (!joint)
+    of.set(
+      base,
+      (joint = {
+        save(saves: { core: Sqlite; changes: RowChanges }[]) {
+          const { db } = saves[0]!.core.file;
+          for (const { core, changes } of saves) core.fits(changes);
+          // (a row that another's refers to, in a table before: it goes after it, and comes before it)
+          db.together(() => {
+            for (const { core, changes } of [...saves].reverse()) core.write(db, { put: [], del: changes.del });
+            for (const { core, changes } of saves) core.write(db, { put: changes.put, del: [] });
+          });
+          for (const { core } of saves) core.wrote();
+        },
+      }),
+    );
+  return joint;
+}
+
 /**
  * `<wcs-server-sqlite path table key columns index room-column shared poll>`: `rows` is the table, saved row by row before anyone sees a
  * change. Bound to a list of `$remote.windows` it is never read whole.
@@ -24,7 +50,7 @@ interface Statements {
 export class Sqlite extends Component {
   static readonly attributes = ["path", "table", "key", "columns", "index", "poll", "room-column", "shared"];
   static readonly wcBindable = declare(["rows"], ["rows"]);
-  static readonly tables = { rows: { find: "find", get: "get", save: "save" } };
+  static readonly tables = { rows: { find: "find", get: "get", save: "save", together: "joint" } };
 
   static check(attrs: Attrs, where: Where): Options {
     const { path, table = "", key = "id", columns = "", index = "", poll, "room-column": room } = attrs;
@@ -86,7 +112,11 @@ export class Sqlite extends Component {
   private readonly mine: string[];
   private readonly from: string;
   private readonly table: string;
-  private readonly file: Joined<Statements>;
+  readonly file: Joined<Statements>;
+  readonly joint: Joint;
+  private readonly make: (db: Database) => Statements;
+  /** ... on the connection of another table of the same file. */
+  private readonly there = new WeakMap<Database, Statements>();
   constructor(attrs: Attrs, where: Here) {
     super();
     const o = Sqlite.check(attrs, where),
@@ -102,17 +132,17 @@ export class Sqlite extends Component {
     // one table for every room: each reads and writes its own rows only, whatever key a page sends
     this.from = `FROM ${table} WHERE ${room === undefined ? "1" : `${room} = ?`}`;
     const same = JSON.stringify([o.file, table, key, attrs.columns, room, o.poll]);
-    this.file = where.sqlite.join(same, o.file, this, o.poll, (db) => ({
-      own: {
-        asked: new Map(),
-        all: db.prepare(`SELECT ${names} ${this.from} ORDER BY rowid`),
-        one: db.prepare(`SELECT ${names} ${this.from} AND ${key} = ?`),
-        put: db.prepare(
-          `INSERT INTO ${table} (${all}) VALUES (${all.map(() => "?")}) ON CONFLICT (${keysOf(o)}) DO UPDATE SET ${names.map((n) => `${n} = excluded.${n}`)}`,
-        ),
-        del: db.prepare(`DELETE ${this.from} AND ${key} = ?`),
-      },
-    }));
+    this.make = (db) => ({
+      asked: new Map(),
+      all: db.prepare(`SELECT ${names} ${this.from} ORDER BY rowid`),
+      one: db.prepare(`SELECT ${names} ${this.from} AND ${key} = ?`),
+      put: db.prepare(
+        `INSERT INTO ${table} (${all}) VALUES (${all.map(() => "?")}) ON CONFLICT (${keysOf(o)}) DO UPDATE SET ${names.map((n) => `${n} = excluded.${n}`)}`,
+      ),
+      del: db.prepare(`DELETE ${this.from} AND ${key} = ?`),
+    });
+    this.joint = jointOf(where.sqlite, o.file);
+    this.file = where.sqlite.join(same, o.file, this, o.poll, (db) => ({ own: this.make(db) }));
   }
   changed(): void {
     this.tell("rows", this.windowed ? undefined : this.rows);
@@ -157,29 +187,41 @@ export class Sqlite extends Component {
     }
     return s;
   }
-  save({ put, del }: RowChanges): void {
+  save(changes: RowChanges): void {
+    this.fits(changes);
+    const { db } = this.file;
+    db.together(() => this.write(db, changes));
+    this.wrote();
+  }
+  fits({ put }: RowChanges): void {
     for (const { row } of put) fitting(row, this.columns);
-    const { one, put: insert, del: remove } = this.file.own;
+  }
+  /** In a transaction of `db`. */
+  write(db: Database, { put, del }: RowChanges): void {
+    let on = db === this.file.db ? this.file.own : this.there.get(db);
+    if (!on) this.there.set(db, (on = this.make(db)));
+    const { one, put: insert, del: remove } = on;
     // (what is compared here is what is replaced: nobody else writes in between)
     const check = (key: any, was: any): void => {
       const now = one.get(...this.mine, key);
       if (JSON.stringify(now && this.code.in(now)) !== JSON.stringify(was && this.code.in(was))) throw stale();
     };
-    this.file.db.together(() => {
-      for (const { key, was } of del) {
-        check(key, was);
-        remove.run(...this.mine, key as any);
-      }
-      for (const { row, was } of put) {
-        check(row[this.key], was);
-        const given = this.code.in(row);
-        insert.run(...given, ...this.mine);
-        // (a column may make something else of it: 5 is "5.0" in one of text)
-        const kept = one.get(...this.mine, given[this.columns.findIndex((c) => c.name === this.key)]),
-          other = this.columns.find((c, i) => kept?.[c.name] !== given[i]);
-        if (other) throw refused("constraint", `"${other.name}" would not be kept as it is (${other.type})`);
-      }
-    });
+    for (const { key, was } of del) {
+      check(key, was);
+      remove.run(...this.mine, key as any);
+    }
+    for (const { row, was } of put) {
+      check(row[this.key], was);
+      const given = this.code.in(row);
+      insert.run(...given, ...this.mine);
+      // (a column may make something else of it: 5 is "5.0" in one of text)
+      const kept = one.get(...this.mine, given[this.columns.findIndex((c) => c.name === this.key)]),
+        other = this.columns.find((c, i) => kept?.[c.name] !== given[i]);
+      if (other) throw refused("constraint", `"${other.name}" would not be kept as it is (${other.type})`);
+    }
+  }
+  /** The others hear of it. */
+  wrote(): void {
     // (its own connection does not hear of it: the other rooms of a shared table, and another list of the same rows)
     for (const m of this.file.near())
       if (m !== this && m instanceof Sqlite && m.table === this.table && (!this.mine.length || !m.mine.length || m.mine[0] === this.mine[0]))

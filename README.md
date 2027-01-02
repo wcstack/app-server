@@ -112,6 +112,7 @@ rooms/board/                 state.js  server.html  access.js
 rooms/me/                    the same
 pages/index.html             /
 pages/boards/[board]/        index.html: /boards/red, /boards/blue, …
+pages/desk/                  index.html  state.js (a state of the page alone; may be left out)
 pages/404.html               for what is not there (may be left out)
 public/                      as before
 ```
@@ -143,13 +144,37 @@ export default {
 
 - **One room for each kind and name.** `/boards/red` and `/boards/red/print` show the same room, and what one of them changes the other shows.
 - **Only the room's own `access.js` decides who enters it**, for the page (403) and for the connection. `params` has the `room` that the page, or whoever connects, asks for, and nothing else: what is after the `?` of the page does not reach it. The state has it in `sync.search`.
-- A page is in one room at most. One that has none is sent as it is, to anybody. A kind with `mode: "single"` or `room: false` needs no `room=`; with `mode: "single"` each user has their own (`authenticate: false` in its access.js: each browser).
+- A page with no room and no state of its own is sent as it is, to anybody. A kind with `mode: "single"` or `room: false` needs no `room=`; with `mode: "single"` each user has their own (`authenticate: false` in its access.js: each browser).
 - `[board]` is one part of the address and a room's name (letters, digits, `-`, `_`; 64 at most). Anything else there is 404. A directory with a name of its own comes before `[…]`: with `pages/boards/new/` there is no way to the room `new`.
 - What a tag of a room serves is at the room's address: with `url="/files"` it is `/rooms/board/red/files`. `sync.user.at` in the state is the part before it (`/rooms/board/red`), so state.js writes `` `${this.sync.user.at}/files` ``. The `url` of a webhook stays as it is written.
 - In `rooms/…/server.html`, `src` is beside it, and `path` in the app's directory.
 - Everything is looked at when the server starts: each page is compiled, and a room that is not there, a `[name]` nobody reads, two pages at one address stop it. So do two kinds of room that keep something in the same file or table.
 
 [`examples/board`](examples/board) is such an app.
+
+### Several rooms on one page
+
+Each room gets a place in the page's state (`mount`). Its state.js is used as it is.
+
+```html
+<!-- pages/desk/index.html -->
+<wcs-state src="./state.js" enable-ssr></wcs-state>                          <!-- of this page alone -->
+<wcs-state mount="mine" src="/rooms/me/state.js"></wcs-state>
+<wcs-state mount="red" src="/rooms/board/state.js" room="red"></wcs-state>
+<wcs-state mount="blue" src="/rooms/board/state.js" room="blue"></wcs-state>
+
+<input data-wcs="value: mine.memo">
+<button data-wcs="onclick: red.add">Add</button> Connection: <output data-wcs="textContent: red.sync.state"></output>
+<ul><template data-wcs="for: red.cards"><li data-wcs="textContent: .title"></li></template></ul>
+```
+
+- **One `<wcs-state>` of a page has no `mount`**: that is the page's state. It is the page's own (`./state.js`), `json="{}"`, or a room.
+- **The page's own state is the `state.js` beside its `index.html`.** It reads what a room has as `this["red.cards"]`. It is shared with nobody, so it has no `$remote`. Browsers are sent it, like a room's: no secrets in it.
+- **Each room has its own connection.** When one may not be entered, or is cut off, the others go on. The `status` of each says how it is (`red.sync.state`: `live`, `refused`, `signed-out`, `offline`, …).
+- **The whole page is refused only** when the room that is the page's state (the one without `mount`) may not be entered, or when none of its rooms may. Leave out `mount` of the room that decides who may see the page at all.
+- The server asks each room for what it has, and then draws once. At Cloudflare the rooms (Durable Objects) answer with their values, and the Worker before them draws.
+
+`/desk` of [`examples/board`](examples/board) is this page.
 
 ## Examples
 
@@ -160,7 +185,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ```
 
 - [`examples/todo`](examples/todo): one list for everybody, a clock that tidies up at night, a webhook that adds a task. Needs `TODO_HOOK_TOKEN`, the word the sender has to know.
-- [`examples/board`](examples/board): two pages, sign-in with a signed cookie, two boards with members and roles, a memo for each user alone, a notice in a text file, files to share. Needs `SESSION_SECRET`, 32 characters or more.
+- [`examples/board`](examples/board): three pages, sign-in with a signed cookie, two boards with members and roles, a memo for each user alone, a notice in a text file, files to share. `/desk` shows two boards and the memo on one page. Needs `SESSION_SECRET`, 32 characters or more.
 - [`examples/cart`](examples/cart): no sign-in; each browser has its own cart. Orders go into a table. Needs no variable, but `COUPON=…` turns the coupon on.
 
 ## Commands
@@ -179,7 +204,7 @@ wcs-app-server worker [dir]  makes the program for Cloudflare Workers
 | `PORT`, `HOST` | where it listens: 3000, 127.0.0.1 |
 | `ORIGINS` | the site's own addresses, as a browser shows them: `https://shop.example`. Needed as soon as `HOST` is not this machine only. A request to another name gets 421, a connection or a form from another site 403. With an `http://` address that is not this machine the app works, and the server warns: anybody in between can read and change what is sent |
 | `PG_CONNECTIONS` | how many connections each server has to a PostgreSQL at most (8), and one more that listens |
-| `RECHECK` | every how many ms each connection is looked at again (5000): somebody who signed out or left a board is let go |
+| `RECHECK` | every how many ms each connection is looked at again (30000; at Cloudflare 5000): somebody who signed out or left a board is let go |
 
 `GET /wcs-health` answers `ok` to anybody, and 503 once the server is ending. At SIGTERM it finishes what is under way, saves it, and lets the pages go; they connect again by themselves.
 
@@ -337,6 +362,8 @@ export default {
 
 All but `receive`, `mcp` and `routes` is [`@wcstack/sync`'s `access`](https://github.com/wcstack/wcstack/tree/main/packages/sync#readme). What has no rule cannot be written. `routes` are the app's own addresses; a request that changes something reaches them from a page of this site only, and `app.recheck()` looks at every connection again at once.
 
+**Call `app.recheck()` when somebody signs out or is taken off a room.** Without it a page that is still connected is let go when it is looked at next (`RECHECK`; at the latest after one and a half times that). `authenticate` is then called once for all connections of one browser. app.js's `authenticate` is not told which room it is about, and is called once for a page, however many rooms that has.
+
 **Rooms are what separates people.** Everybody in a room sees all that is shared there. What only one person may see belongs in a room of its own (`mode: "single"` with `authenticate`).
 
 ## For agents (MCP)
@@ -413,10 +440,10 @@ export default defineState({
 ```bash
 npm install -D typescript@5 @types/node @wcstack/typescript @wcstack/lint
 npx tsc --noEmit --allowJs --checkJs --strict --noImplicitAny false --skipLibCheck --module nodenext --target esnext state.js access.js
-npx wcs-schema emit state.js && npx wcs-validate index.html
+npx wcs-schema emit state.js && npx wcs-validate --strict index.html
 ```
 
-- `tsc` finds `title` misspelt in state.js, and `wcs-validate` finds it in index.html. `wcs-schema` writes what it needs into `wcstack.manifest.json`: run it again when the shape changes (`wcs-schema check` says so). It has to be 5.6 or later.
+- `tsc` finds `title` misspelt in state.js, and `wcs-validate` finds it in index.html. `wcs-schema` writes what it needs into `wcstack.manifest.json`: run it again when the shape changes (`wcs-schema check` says so). Both have to be 5.7 or later. In an app with `pages/`, tell it where the site is: `npx wcs-validate --strict --root=. pages/index.html`.
 - `@satisfies` has to stand before a `const`. Before `export default {` TypeScript passes over it and says nothing, and `Data` knows no type then.
 - `defineState` returns what it is given. Its type is what `this` has: the keys of the state, `$getAll` and the others, and the paths in brackets. state.js can import nothing, so the function is written there and only the type comes from the package. Keep its name: `wcs-schema` and `wcs-validate` look for it.
 - In a getter, `this` is checked where the getter says what it returns: `/** @returns {number} */`.
@@ -467,13 +494,13 @@ Each room, of each kind, becomes a [Durable Object](https://developers.cloudflar
 
 ## What it does not do
 
-- **Several rooms on one page**, or a state of the page's own beside the room's: [planned](https://github.com/wcstack/app-server/blob/main/docs/roadmap.md). Bindings in `<head>` and a common layout are not there yet either. An app of the four files has one page, `/`; what is after the `?` reaches the page, `room` and the drawing (`/?board=home`).
+- **Bindings in `<head>`, and a common layout**: [planned](https://github.com/wcstack/app-server/blob/main/docs/roadmap.md). An app of the four files has one page, `/`; what is after the `?` reaches the page, `room` and the drawing (`/?board=home`).
 - **Compress pages, `state.js`, or what is in `public/`.** Put a proxy or a CDN that compresses in front. `/wcs-client.js` is sent compressed (56 KB with Brotli, 64 KB with gzip, 180 KB as it is). In the address that `index.html` asks for it with, `start` puts a mark of its content (`?v=…`), so a browser does not ask again until there is another version. On Cloudflare Workers there is no mark, and Cloudflare in front of it compresses.
 - **Limit the memory of `mode: "single"`.** Each visitor who has changed something has a state of their own in memory, about 100 KB in `examples/cart`, for 30 minutes after they have left. There may be 10,000 at once, so count on up to 1 GB. No setting changes either number yet.
 - One server for each `data/`. Two may overlap while one replaces the other.
 - PostgreSQL and buckets have been tried on one machine, the buckets with programs that speak like the three storages. No cloud has been tried yet.
 - A file is read through the server, too: this is not for large videos.
-- A change that touches two tables or files is saved in one after the other. If the second refuses, the first is taken back; if the process is killed between the two, only the first has it.
+- A change that touches several tables of one database is saved in one transaction. A table that refers to another (`references`) has its tag after that one's in `server.html`. A change that touches two databases or files is saved in one after the other. If the second refuses, the first is taken back; if the process is killed between the two, only the first has it.
 - `state.js` is one file: a page could not have what it imports.
 - No accounts and no passwords: `authenticate` asks yours.
 - `max` of an upload is 32 MB at most, and a form 16 MB, or one file.

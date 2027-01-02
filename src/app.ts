@@ -2,6 +2,7 @@
  * An app of server.html, index.html, state.js and access.js, as requests and sockets see it. Nothing here knows what it runs on:
  * hosts/ has one host for each runtime, which gives it `Request`s and sockets.
  */
+import { randomBytes } from "node:crypto";
 import { posix, resolve } from "node:path";
 import { compile } from "@wcstack/server-lite";
 import { createStateHub, type receiver, type StateHub } from "@wcstack/state/hub";
@@ -10,10 +11,11 @@ import { type Cloud, type Core, empty, type Here, type Kind, type Linked, say, s
 import type { Databases } from "./components/database.js";
 import { Addresses, type Markup, type Part, readMarkup, type Tags } from "./markup.js";
 import { type McpAccess, mcpOf, toolsOf } from "./mcp.js";
-import { bodyOf, type PageHtml, pageOf, Pages } from "./pages.js";
+import { keyOf, type PageHtml, pageOf, Pages, unmarked } from "./pages.js";
 import { Pace } from "./pace.js";
 import { inside, meet, overlap, ROOM } from "./place.js";
 import { fieldsOf } from "./shape.js";
+import { same, type Who, whoOf } from "./who.js";
 
 /** A path of the app's own: a sign-in, a download. A request that changes something reaches it from a page of this site only. */
 export type Route = (req: Request, app: { recheck(): Promise<void> }) => Response | Promise<Response>;
@@ -97,12 +99,11 @@ export interface App {
 }
 /** The components of a room, and its pages. */
 interface Open {
-  /** Drawn for the first time when somebody asks for it. */
-  pages: Map<PageHtml, { render(): string | Promise<string> }>;
   doors: Map<string, Core>;
   clocks: [key: string, fire: () => Promise<unknown>][];
   visited(): void;
-  state: unknown;
+  /** What `hub.draw` has ready for who is being drawn for. */
+  state: any;
 }
 
 /** What one server.html, its access.js and its state file say. `kind`: the room's directory in rooms/; null: the app is this one. */
@@ -117,8 +118,10 @@ interface Said {
   alone: boolean;
   /** Whoever asks says which room: it is in the addresses. */
   named: boolean;
-  /** The pages that are drawn with it. */
-  pages: PageHtml[];
+  /** What a page has of it before anything is known of a room. */
+  first: any;
+  /** Each browser has its own, by a cookie. */
+  browsers: boolean;
   where(part: Part): Where;
 }
 interface Read {
@@ -127,13 +130,17 @@ interface Read {
   routes: Record<string, Route>;
   signIn: string | undefined;
   addresses: Addresses;
+  /** The state files of the pages alone. */
+  own: Map<string, object>;
+  /** Somebody signed out: whoever was asked about is asked about again. */
+  forget(): void;
 }
 /** What a user is in a room, with the address of it. */
 const AT = Symbol("at");
 const addressOf = (kind: string, room?: string): string => `/rooms/${kind}${room === undefined ? "" : `/${room}`}`;
 
 /** access.js of a room in rooms/, as `createSync` asks for it. */
-function ofKind(kind: string, { authenticate: own, ...access }: any, site: SiteAccess, no: (why: string) => never): AppAccess {
+function ofKind(kind: string, { authenticate: own, ...access }: any, site: Pick<SiteAccess, "authenticate">, no: (why: string) => never): AppAccess {
   if (access.routes) no("routes are the app's: they are in app.js");
   const single = access.mode === "single",
     // (`authenticate: false`: for each browser, though the app knows its users)
@@ -161,13 +168,24 @@ function ofKind(kind: string, { authenticate: own, ...access }: any, site: SiteA
 }
 
 async function read(options: AppOptions, links: Linked): Promise<Read> {
-  const { site, server, index, on } = options;
+  const { site, server, index, on } = options,
+    whos: Who[] = [],
+    /** (a connection is looked at every `recheck` ms, and who was asked about in the last half of that is not asked about again) */
+    asked = <F extends (req: Request) => any>(authenticate: F, all: boolean): F => {
+      const who = whoOf(authenticate, options.recheck / 2, all);
+      whos.push(who);
+      return who.ask as F;
+    },
+    forget = (): void => whos.forEach((w) => w.forget());
   if (!site) {
     const page = pageOf("", index, null, "index.html"),
-      one = await said(null, readMarkup(server, on.components), [page], options, links, {}, null),
+      one = await said(null, readMarkup(server, on.components), options, links, {}, null, asked),
       { markup, routes } = one;
+    page.states[0]!.src = markup.state;
     several([one], options);
-    return { kinds: [one], pages: new Pages([page]), routes, signIn: markup.signIn, addresses: markup.addresses };
+    const read = { kinds: [one], pages: new Pages([page]), routes, signIn: markup.signIn, addresses: markup.addresses, own: new Map(), forget };
+    drawable(read);
+    return read;
   }
   const addresses = new Addresses();
   addresses.add("/rooms", true);
@@ -175,28 +193,83 @@ async function read(options: AppOptions, links: Linked): Promise<Read> {
   if (!all || typeof all !== "object") throw new Error(`${site.app}: no default export`);
   for (const k of Object.keys(all)) if (!["authenticate", "signIn", "routes"].includes(k)) throw new Error(`${site.app}: "${k}" is not read here`);
   const pages = [...site.pages].map(([dir, html]) => pageOf(dir, html, site.rooms, `pages/${dir ? `${dir}/` : ""}index.html`)),
-    kinds: Said[] = [];
+    kinds: Said[] = [],
+    { authenticate } = all,
+    who = { ...(typeof authenticate === "function" ? { authenticate: asked(authenticate.bind(all), true) } : authenticate === undefined ? {} : { authenticate }) },
+    own = new Map<string, object>();
   for (const [kind, html] of site.rooms) {
     // (this is one room, and the other kinds were looked at where its requests come from)
     if (on.only && !on.only.room?.startsWith(objectOf(kind, null)!)) continue;
     const markup = readMarkup(html, on.components, `rooms/${kind}/server.html`, addresses);
     if (markup.signIn !== undefined) throw new Error(`rooms/${kind}/server.html: sign-in is the app's: signIn in app.js`);
-    kinds.push(await said(kind, markup, pages.filter((p) => p.kind === kind), options, links, all, `rooms/${kind}`));
+    kinds.push(await said(kind, markup, options, links, who, `rooms/${kind}`, asked));
   }
   several(kinds, options);
   apart(kinds);
-  return { kinds, pages: new Pages(pages), routes: all.routes ?? {}, signIn: all.signIn, addresses };
+  const read = { kinds, pages: new Pages(pages), routes: all.routes ?? {}, signIn: all.signIn, addresses, own, forget };
+  if (on.only) return read;
+  for (const { file } of pages.flatMap((p) => p.states)) {
+    if (file === null || own.has(file)) continue;
+    const state = await options.load(file);
+    if (!state || typeof state !== "object") throw new Error(`${file}: no default export`);
+    if (state.$remote) throw new Error(`${file}: $remote: a page's own state is shared with nobody: that is a room in rooms/`);
+    own.set(file, state);
+  }
+  drawable(read);
+  return read;
+}
+/** A mistake in a page is seen at the start: each is read once for nobody. */
+function drawable({ kinds, pages, own }: Read): void {
+  for (const p of pages.all)
+    try {
+      for (const { kind, src, room } of p.states) {
+        const k = kinds.find((k) => k.kind === kind);
+        if (kind === null || !k) continue;
+        if (k.named !== (room !== null))
+          throw new Error(k.named ? `<wcs-state src="${src}"> needs room="…": which of them` : `<wcs-state src="${src}"> has a room, and there is only one for who asks`);
+        if (src !== addressOfState(kind, k.markup)) throw new Error(`<wcs-state src="${src}">: the state of rooms/${kind}/ is ${addressOfState(kind, k.markup)}`);
+      }
+      if (p.states.length) sheetOf(p, kinds, own);
+    } catch (e: any) {
+      throw new Error(`${p.file}: ${e.message}`, { cause: e });
+    }
+}
+/** A page that is read once, and drawn with what each of its rooms has (by their place in `states`) for who asks. */
+type Sheet = (rooms: (string | null)[], values: (object | null)[]) => Promise<string>;
+function sheetOf(page: PageHtml, kinds: Said[], own: Map<string, object>): Sheet {
+  // (nobody can write it into a room: what is found by it is the page's own)
+  const mark = `wcs-${randomBytes(12).toString("hex")}-`,
+    keys = page.states.map((s, i) => keyOf(s, i, mark)),
+    firsts = page.states.map(({ kind, file }) => (file !== null ? own.get(file)! : kinds.find((k) => k.kind === kind)!.first)),
+    states: Record<string, object> = {},
+    // (a getter is taken over as it is)
+    put = (values: (object | null)[]): void =>
+      keys.forEach((key, i) => void (states[key] = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(firsts[i]), ...Object.getOwnPropertyDescriptors(values[i] ?? {}) })));
+  put([]);
+  const sheet = compile(page.body(mark), { states: states as any });
+  return async (rooms, values) => {
+    put(values);
+    // (it takes what is in `states` before it waits for anything)
+    return unmarked(await sheet.render(), mark, rooms);
+  };
+}
+/** `state` with `value` at a path, which may be inside of something: only that is made anew. */
+function planted(state: any, path: string, value: unknown): object {
+  const [name, ...rest] = path.split(".");
+  return { [name!]: rest.length ? { ...state?.[name!], ...planted(state?.[name!], rest.join("."), value) } : value };
 }
 
 /** What server.html, access.js and the state file say, looked at together. */
-async function said(kind: string | null, markup: Markup, pages: PageHtml[], options: AppOptions, links: Linked, site: SiteAccess, at: string | null): Promise<Said> {
+async function said(kind: string | null, markup: Markup, options: AppOptions, links: Linked, site: Pick<SiteAccess, "authenticate">, at: string | null, once: <F extends (req: Request) => any>(authenticate: F, all: boolean) => F): Promise<Said> {
   const { load, dir, data, develop, on } = options,
     from = at === null ? "" : `${at}/`,
     file = `${from}server.html`,
     asked = (path: string): string => (at === null ? path : posix.join(at, path)),
     state = await load(asked(markup.state)),
     given = (await load(asked(markup.access))) as AppAccess,
-    { receive = {}, routes = {}, mcp, ...access } = kind === null ? given : ofKind(kind, given, site, (why) => {
+    // (one of its own; app.js's is for all rooms)
+    mine = typeof given?.authenticate === "function" ? ({ ...given, authenticate: once(given.authenticate.bind(given) as any, false) } as AppAccess) : given,
+    { receive = {}, routes = {}, mcp, ...access } = kind === null ? mine : ofKind(kind, mine, site, (why) => {
       throw new Error(`${from}access.js: ${why}`);
     });
   if (!state || typeof state !== "object") throw new Error(`${asked(markup.state)}: no default export`);
@@ -204,17 +277,9 @@ async function said(kind: string | null, markup: Markup, pages: PageHtml[], opti
     trial = hub(),
     single = access.mode === "single",
     alone = !single && access.room === false,
-    named = !single && !alone;
-  // a mistake in the markup is seen at the start, not when somebody enters the first room: the page is compiled, and each component bound, once for nobody
-  for (const p of pages)
-    try {
-      if (kind !== null && named !== (p.room !== null))
-        throw new Error(named ? `<wcs-state src="${p.src}"> needs room="…": which of them` : `<wcs-state src="${p.src}"> has a room, and there is only one for who asks`);
-      if (kind !== null && p.src !== addressOfState(kind, markup)) throw new Error(`<wcs-state src="${p.src}">: the state of rooms/${kind}/ is ${addressOfState(kind, markup)}`);
-      compile(bodyOf(p, "room"), { states: { [p.src ?? markup.state]: trial.current() } });
-    } catch (e: any) {
-      throw new Error(`${p.file}: ${e.message}`, { cause: e });
-    }
+    named = !single && !alone,
+    first = trial.current();
+  // a mistake in the markup is seen at the start, not when somebody enters the first room: each component is bound once for nobody
   const where = (part: Part): Where => {
     const list = Object.keys(part.Kind.tables ?? {}).map((p) => part.bound[p])[0] ?? "";
     return {
@@ -252,7 +317,7 @@ async function said(kind: string | null, markup: Markup, pages: PageHtml[], opti
     Kind.check(p.attrs, where(p), (core) => hub().bind(core, p.bound)());
   }
   const tools = mcp && toolsOf(mcp, access as SyncAccess, state, kind === null ? "access" : `${from}access.js`);
-  return { kind, markup, state, access: access as SyncAccess, routes, agents: mcp && { mcp, tools: tools! }, alone, named, pages, where };
+  return { kind, markup, state, access: access as SyncAccess, routes, agents: mcp && { mcp, tools: tools! }, alone, named, first, browsers: single && !access.authenticate, where };
 }
 const addressOfState = (kind: string, { state }: Markup): string => new URL(state, `http://localhost/rooms/${kind}/`).pathname;
 const fileOf = ({ kind }: Said): string => `${kind === null ? "" : `rooms/${kind}/`}server.html`;
@@ -312,13 +377,15 @@ export async function createApp(options: AppOptions): Promise<App> {
     throw e;
   }
 }
+type Visited = Extract<Visit, { user: unknown }>;
 /** All rooms of one kind, while the app runs. */
 interface Rooms {
   said: Said;
   sync: Sync;
   /** `req` as the sync asks it: of an app with more kinds, only the room's name is in its address. */
   as(req: Request, room: string): Request;
-  draw(req: Request, v: Extract<Visit, { user: unknown }>, page: PageHtml): Promise<string>;
+  /** What a page is drawn with, as JSON: what is shared, as `v` has it, and the status. `search`: of the page's address. */
+  values(v: Visited, search: string): Promise<string>;
   door(req: Request, asked: Request, at: string, id: string | null): Promise<Response>;
   connect: Sync["connect"];
   /** What an agent asks for, where access.js has `mcp`. `asked` as for `door`. */
@@ -330,6 +397,22 @@ const isNew = (req: Request, v: Visit): boolean => {
   const cookie = v.status === undefined && v.cookie?.split(";")[0];
   return !!cookie && !(req.headers.get("cookie") ?? "").split(/;\s*/).includes(cookie);
 };
+/** ... and has it from now on. (instead of one of that name that is no good) */
+function having(req: Request, cookie: string): Request {
+  const name = cookie.slice(0, cookie.indexOf("=") + 1),
+    rest = (req.headers.get("cookie") ?? "").split(/;\s*/).filter((c) => c && !c.startsWith(name)),
+    as = new Request(req);
+  as.headers.set("cookie", [...rest, cookie].join("; "));
+  return as;
+}
+/** One cookie for two kinds of room: it stays as long as the one that wants it longer says. */
+function longer(a: string | undefined, b: string): string {
+  const age = (c: string): number => +(/;\s*Max-Age=(\d+)/i.exec(c)?.[1] ?? 0);
+  return a !== undefined && age(a) >= age(b) ? a : b;
+}
+/** Where a room that is elsewhere says what it has for a page, and what the address of that page ends with. */
+const VALUES = "/wcs-values",
+  SEARCH = "wcs-search";
 /** The name of a room among those of all kinds. (Neither has a dot in it.) */
 const objectOf = (kind: string | null, room: string | null): string | null => (kind === null ? room : `${kind}.${room ?? ""}`);
 
@@ -362,7 +445,6 @@ async function roomsOf(one: Said, options: AppOptions, own: Map<string, (req: Re
       await Promise.all(all.map(({ core }) => core.ready));
       for (const one of all) one.off = hub.bind(one.core, one.part.bound);
       opened.set(room, {
-        pages: new Map(),
         state: await hub.current(),
         doors: new Map(all.flatMap(({ core, part: { Kind, attrs } }) => (Kind.door ? [[attrs.url!, core]] : []))),
         clocks,
@@ -390,6 +472,9 @@ async function roomsOf(one: Said, options: AppOptions, own: Map<string, (req: Re
   const pace = new Pace(markup.rates, command ?? ((run) => run()));
   /** Whoever has a page open is there, though it was not drawn by this very server. */
   const stays = parts.some((p) => "visited" in p.Kind.prototype);
+  const { paths, status, windows = {} } = state.$remote,
+    /** The names in the state where something of the room is. */
+    shared = [...new Set([...paths.filter((p: string) => !p.startsWith("!")), ...Object.values<any>(windows).flatMap((w) => w.total ?? []), ...(status ? [status] : [])].map((p: string) => p.split(".")[0]!))];
   let ended = false;
   async function round(key: string): Promise<void> {
     const rooms = new Set(opened.keys());
@@ -418,15 +503,14 @@ async function roomsOf(one: Said, options: AppOptions, own: Map<string, (req: Re
       if (kind === null) return req;
       const url = new URL("/", req.url);
       if (room) url.searchParams.set("room", room);
-      return new Request(url, { headers: req.headers });
+      return same(new Request(url, { headers: req.headers }), req);
     },
-    draw: (req, v, page) =>
+    values: (v, search) =>
       sync.use(v.room, (hub) => {
         const o = opened.get(v.room)!;
         o.visited();
-        let p = o.pages.get(page);
-        if (!p) o.pages.set(page, (p = compile(bodyOf(page, v.room), { states: { [page.src ?? markup.state]: o.state as any } }) as { render(): string | Promise<string> }));
-        return hub.draw(v.user, { search: new URL(req.url).search }, () => p.render());
+        // (the rest whoever draws has from the state file)
+        return hub.draw(v.user, { search }, () => JSON.stringify(Object.fromEntries(shared.map((name) => [name, o.state[name]]))));
       }),
     async door(req, asked, at, id) {
       const v = await sync.visit(asked);
@@ -453,7 +537,7 @@ async function roomsOf(one: Said, options: AppOptions, own: Map<string, (req: Re
 }
 
 async function made(options: AppOptions, links: Linked): Promise<App> {
-  const { kinds, pages, routes, signIn, addresses } = await read(options, links),
+  const { kinds, pages, routes, signIn, addresses, own: states, forget } = await read(options, links),
     { origins, file, site } = options,
     { away } = options.on,
     names = new Set(origins.map((o) => new URL(o).host)),
@@ -471,14 +555,17 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
   if (signIn?.startsWith("/")) {
     const to = new URL(signIn, "http://localhost").pathname,
       page = pages.find(to)?.page;
-    if (to === "/" || (!Object.hasOwn(routes, to) && !(page && page.src === null) && !file(to, new Request("http://localhost"))))
+    if (to === "/" || (!Object.hasOwn(routes, to) && !(page && page.states.every((s) => s.kind === null)) && !file(to, new Request("http://localhost"))))
       throw new Error(site ? `${at}: signIn: "${signIn}": there is no such page without a room, nor in public/ or routes` : `server.html: sign-in="${signIn}": there is no such page in public/, nor in routes of access.js`);
   } else if (signIn !== undefined && !/^https?:/.test(signIn)) throw new Error(site ? `${at}: signIn: "${signIn}" is an address, like /sign-in.html` : `server.html: sign-in="${signIn}" is an address, like /sign-in.html`);
 
   const all = new Map<string | null, Rooms>();
   for (const k of kinds) all.set(k.kind, await roomsOf(k, options, own));
   const ends = (within?: number) => Promise.all([...all.values()].map((r) => r.sync.end(within)));
-  const recheck = async (): Promise<void> => void (await Promise.all([...all.values()].map((r) => r.sync.recheck())));
+  const recheck = async (): Promise<void> => {
+    forget();
+    await Promise.all([...all.values()].map((r) => r.sync.recheck()));
+  };
   const from = [...all.values()][0],
     allowed = (req: Request): boolean => origins.includes(req.headers.get("origin") ?? "");
   let ended = false;
@@ -490,29 +577,74 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
     return r ? [r, r.as(req, searchParams.get("room") ?? "")] : null;
   }
 
-  async function page(req: Request, page: PageHtml, name: string): Promise<Response> {
+  const sheets = new Map<PageHtml, Sheet>();
+  /**
+   * What each room of a page has for who asks; `null` for a state that is the page's alone. A room that may not be entered, or that cannot
+   * be read now, leaves the others as they are: its own status says so. But the page is refused when that is the page's own state, or when
+   * there is no other room.
+   */
+  async function gather(req: Request, page: PageHtml, names: Record<string, string>): Promise<{ rooms: (string | null)[]; values: (object | null)[]; cookie: string | undefined } | 401 | 403> {
+    const rooms = page.states.map(({ room }) => (room?.startsWith("{") ? names[room.slice(1, -1)]! : room)),
+      { search } = new URL(req.url),
+      asks = page.states.map(({ kind, file }) => (file === null ? all.get(kind)! : null));
+    let as = req,
+      cookie: string | undefined;
+    const visits: (Promise<Visit> | undefined)[] = [];
+    // (a browser that comes for the first time gets one cookie for all of them)
+    for (const [i, r] of asks.entries()) {
+      if (!r?.said.browsers) continue;
+      const v = await r.sync.visit(r.as(as, ""));
+      visits[i] = Promise.resolve(v);
+      if (v.status !== undefined || !v.cookie) continue;
+      cookie = longer(cookie, v.cookie);
+      if (isNew(as, v)) as = having(as, v.cookie.split(";")[0]!);
+    }
+    const got = await Promise.all(
+      asks.map(async (r, i): Promise<{ values: object } | { why: 401 | 403 | Error } | null> => {
+        if (!r) return null;
+        try {
+          const v = await (visits[i] ?? r.sync.visit(r.as(as, rooms[i] ?? "")));
+          if (v.status !== undefined) return { why: v.status };
+          if (!away) return { values: JSON.parse(await r.values(v, search)) };
+          const url = new URL(req.url);
+          url.pathname = VALUES;
+          if (site) url.search = `?${new URLSearchParams({ kind: r.said.kind!, room: rooms[i] ?? "" })}`;
+          const answer = await away(objectOf(r.said.kind, v.room), new Request(url, { headers: [...as.headers, [SEARCH, search]] }));
+          if (answer.ok) return { values: (await answer.json()) as object };
+          return { why: answer.status === 401 || answer.status === 403 ? answer.status : new Error(`a room answered ${answer.status}`) };
+        } catch (e: any) {
+          return { why: e };
+        }
+      }),
+    );
+    const out = got.flatMap((g, i) => (g && "why" in g ? [{ ...g, main: page.states[i]!.mount === null }] : [])),
+      whole = out.find((o) => o.main) ?? (out.length && out.length === got.filter(Boolean).length ? (out.find((o) => o.why === 401) ?? out.find((o) => o.why === 403) ?? out[0]!) : null);
+    if (whole) {
+      if (typeof whole.why === "number") return whole.why;
+      throw whole.why;
+    }
+    return {
+      rooms,
+      cookie,
+      values: got.map((g, i) => {
+        if (!g || "values" in g) return g && g.values;
+        if (typeof g.why !== "number") console.error(g.why);
+        const { state, first } = asks[i]!.said,
+          { status } = state.$remote;
+        // (as the page's own half says it)
+        return status ? planted(first, status, { state: g.why === 401 ? "signed-out" : g.why === 403 ? "refused" : "offline", pending: 0, error: null, user: null, loading: false }) : {};
+      }),
+    };
+  }
+  async function page(req: Request, page: PageHtml, names: Record<string, string>): Promise<Response> {
     const html = (body: string, more: object = {}): Response => new Response(page.head + body + page.tail, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...more } });
-    const r = all.get(page.kind);
-    if (!r) {
-      if (page.kind !== null) throw new Error("another room's");
-      return html(page.body);
-    }
-    const v = await r.sync.visit(r.as(req, name));
-    if (v.status === 403) return say(403, "You may not enter here");
-    if (v.status !== undefined) return signIn ? empty(303, { location: signIn }) : say(401, "Sign in first");
-    if (away) {
-      // (with the cookie that it is about to get: to the room it is one that has it)
-      const as = new Request(req);
-      if (isNew(req, v)) {
-        const cookie = v.cookie!.split(";")[0]!,
-          // (instead of one of that name that is no good)
-          name = cookie.slice(0, cookie.indexOf("=") + 1),
-          rest = (req.headers.get("cookie") ?? "").split(/;\s*/).filter((c) => c && !c.startsWith(name));
-        as.headers.set("cookie", [...rest, cookie].join("; "));
-      }
-      return away(objectOf(page.kind, v.room), as);
-    }
-    return html(await r.draw(req, v, page), v.cookie ? { "set-cookie": v.cookie } : {});
+    if (!page.states.length) return html(page.body(""));
+    const got = await gather(req, page, names);
+    if (got === 403) return say(403, "You may not enter here");
+    if (got === 401) return signIn ? empty(303, { location: signIn }) : say(401, "Sign in first");
+    let sheet = sheets.get(page);
+    if (!sheet) sheets.set(page, (sheet = sheetOf(page, kinds, states)));
+    return html(await sheet(got.rooms, got.values), got.cookie ? { "set-cookie": got.cookie } : {});
   }
   const DOOR = site ? null : /^(\/[\w-]+)(?:\/([^/]+))?$/;
   /** A tag's address for who may enter the room, and what comes after it. */
@@ -534,6 +666,12 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
     // (any name can be made to lead here: a page of that name would then be this very site to the browser)
     if (!names.has(req.headers.get("host") ?? host)) return say(421, "not a name of this site (ORIGINS)");
     if (ended) return empty(503, { "retry-after": "1" });
+    if (options.on.only && pathname === VALUES) {
+      const to = called(req),
+        v = to && (await to[0].sync.visit(to[1]));
+      if (!v || v.status !== undefined) return empty(v?.status ?? 403);
+      return new Response(await to![0].values(v, req.headers.get(SEARCH) ?? ""), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
     if (away && hooks.has(pathname)) return away(objectOf(kinds.find((k) => k.markup.parts.some((p) => p.attrs.url === pathname))!.kind, null), req);
     const hook = own.get(pathname);
     if (hook) return hook(req);
@@ -554,11 +692,11 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
       return door.r.door(req, door.r.as(req, door.name), door.at, id);
     }
     if (!reads) return empty(405);
-    if (pathname === "/" && !site) return page(req, pages.all[0]!, "");
+    if (pathname === "/" && !site) return page(req, pages.all[0]!, {});
     const sent = pathname === "/" ? null : file(pathname, req);
     if (sent || !site) return sent ?? empty(404);
     const found = pages.find(pathname);
-    if (found) return page(req, found.page, found.room);
+    if (found) return page(req, found.page, found.names);
     // (one address for one page)
     if (pathname !== "/" && pathname.endsWith("/") && !pathname.startsWith("//") && pages.find(pathname.slice(0, -1))) return empty(308, { location: pathname.slice(0, -1) + search });
     return site.missing === undefined ? empty(404) : new Response(site.missing, { status: 404, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });

@@ -1,7 +1,7 @@
-import type { Query, RowChanges } from "@wcstack/state/hub";
+import type { Joint, Query, RowChanges } from "@wcstack/state/hub";
 import { type Attrs, declare, type Here, refused, stale, type Where } from "../base.js";
 import { added, coding, type Column, filled, fitting, holding, indexesOf, keysOf, type Lacking, missing, named, settle, type Spec } from "../tables.js";
-import { columnsAt, indexesAt, isKey, type Link, Shared } from "./links.js";
+import { columnsAt, indexesAt, isKey, type Link, type Run, Shared } from "./links.js";
 
 /** The types of `columns=`, and what a column that is there may be. */
 const TYPES: Record<string, { is: string; there: RegExp }> = {
@@ -79,6 +79,13 @@ async function lacking({ link, no, found, ...spec }: Options, { fields }: Where)
   return { table: fresh.map((c) => `ALTER TABLE ${name} ADD COLUMN ${made(c)}`), indexes, notes };
 }
 
+const joints = new WeakMap<Link, Joint>();
+function jointOf(link: Link): Joint {
+  let joint = joints.get(link);
+  if (!joint) joints.set(link, (joint = { save: (all) => Postgres.saveAll(all) }));
+  return joint;
+}
+
 /**
  * `<wcs-server-postgres url-env table key columns index room-column shared>`: `<wcs-server-sqlite>` for an app that several servers run.
  * What one of them saves the others hear of at once.
@@ -87,7 +94,7 @@ export class Postgres extends Shared {
   static readonly attributes = ["url-env", "table", "key", "columns", "index", "room-column", "shared"];
   static readonly wcBindable = declare(["rows"], ["rows"]);
   // (`ordered`: where a row is is the database's to say, for all servers alike)
-  static readonly tables = { rows: { find: "find", get: "get", save: "save", ordered: true } };
+  static readonly tables = { rows: { find: "find", get: "get", save: "save", together: "joint", ordered: true } };
 
   static check(attrs: Attrs, where: Where): Options {
     const { table = "", key = "id", columns = "", index = "", "room-column": room } = attrs;
@@ -128,10 +135,13 @@ export class Postgres extends Shared {
   /** (then the pages ask for what they need, and it is never read whole) */
   private readonly windowed: boolean;
   private held: Held[] = [];
+  /** What saves one change of several of its tables at once. */
+  readonly joint: Joint;
   constructor(attrs: Attrs, where: Here) {
     const o = Postgres.check(attrs, where);
     super(o.link, o.table, o.room === undefined ? null : where.room);
     this.o = o;
+    this.joint = jointOf(o.link);
     this.columns = o.columns;
     this.code = coding(o.columns, where.fields, Boolean);
     this.names = o.columns.map((c) => q(c.name)).join(", ");
@@ -194,67 +204,89 @@ export class Postgres extends Shared {
     const [rows, n] = await Promise.all([link.query(`SELECT ${this.names} ${from} ORDER BY ${sort} LIMIT $${args.push(limit)} OFFSET $${args.push(offset)}`, args), counted]);
     return { rows: rows.map((r) => this.out(r)), total: n && n[0].n };
   }
-  save({ put, del }: RowChanges): Promise<void> {
-    for (const { row } of put) fitting(row, this.columns);
-    const { link, key } = this.o,
+  save(changes: RowChanges): Promise<void> {
+    return Postgres.saveAll([{ core: this, changes }]);
+  }
+  /** All of it or nothing, in one transaction. */
+  static async saveAll(saves: { core: Postgres; changes: RowChanges }[]): Promise<void> {
+    for (const { core, changes } of saves) for (const { row } of changes.put) fitting(row, core.columns);
+    const cores = saves.map(({ core }) => core),
+      { link } = cores[0]!.o;
+    const work = async (): Promise<void> => {
+      const held = cores.map((c) => new Map(c.held.map((h) => [h.row[c.o.key], h])));
+      try {
+        await link.together(cores, async (run) => {
+          // (the tables in one order, so that two servers do not wait for each other)
+          for (const { core, changes } of [...saves].sort((a, b) => (a.core.table < b.core.table ? -1 : 1))) await core.lock(run, changes);
+          // (a row that another's refers to, in a table before: it goes after it, and comes before it)
+          for (const [i, { core, changes }] of [...saves.entries()].reverse()) await core.remove(run, changes, held[i]!);
+          for (const [i, { core, changes }] of saves.entries()) await core.put(run, changes, held[i]!);
+        });
+      } catch (e: any) {
+        if (e.stale) await Promise.all(cores.map((c) => c.windowed || c.read()));
+        throw e;
+      }
+      for (const [i, c] of cores.entries()) {
+        // (another server's row that came in after this one may have been heard of before)
+        if (!c.windowed) c.held = [...held[i]!.values()].sort(before);
+        if (c.o.found.restless) c.changed(false);
+      }
+    };
+    await cores.reduce((then, c) => () => c.turn(then), work)();
+  }
+  /** What is there is as it was, and stays so until the end: nobody else writes in between. */
+  async lock(run: Run, { put, del }: RowChanges): Promise<void> {
+    const { key } = this.o,
+      was = new Map<any, any>([...del.map((d) => [d.key, d.was] as const), ...put.map((p) => [p.row[key], p.was] as const)]),
+      args: unknown[] = [[...was.keys()]];
+    // (in one order, as the tables)
+    const { rows } = await run(`SELECT ${this.names} FROM ${q(this.table)} WHERE ${q(key)} = ANY($1) AND ${this.mine(args)} ORDER BY ${q(key)} FOR UPDATE`, args),
+      there = new Map(rows.map((r) => [r[key], r]));
+    for (const [k, w] of was) if (JSON.stringify(there.has(k) && this.code.in(there.get(k))) !== JSON.stringify(!!w && this.code.in(w))) throw stale();
+  }
+  async remove(run: Run, { del }: RowChanges, now: Map<any, Held>): Promise<void> {
+    if (!del.length) return;
+    const key = q(this.o.key),
+      a: unknown[] = [del.map((d) => d.key)];
+    const { rows } = await run(`DELETE FROM ${q(this.table)} WHERE ${key} = ANY($1) AND ${this.mine(a)} RETURNING ${key}`, a);
+    if (rows.length !== del.length) throw refused("constraint", `a trigger of "${this.table}" keeps a row that was removed`);
+    for (const d of del) now.delete(d.key);
+  }
+  async put(run: Run, { put }: RowChanges, now: Map<any, Held>): Promise<void> {
+    const { key } = this.o,
       table = q(this.table),
       at = this.columns.findIndex((c) => c.name === key),
       as = `AS x (${this.columns.map((c) => `${q(c.name)} ${typeOf(c).is}`).join(", ")}, ${NTH} bigint)`,
       json = (rows: any[][]): string => JSON.stringify(rows.map((r, i) => ({ ...Object.fromEntries(this.columns.map((c, k) => [c.name, r[k]])), [NTH]: i })));
-    return this.turn(async () => {
-      const now = new Map(this.held.map((h) => [h.row[key], h]));
-      try {
-        await link.together(this, async (run) => {
-          const was = new Map<any, any>([...del.map((d) => [d.key, d.was] as const), ...put.map((p) => [p.row[key], p.was] as const)]),
-            args: unknown[] = [[...was.keys()]];
-          // (what is compared here is what is replaced: nobody else writes in between. In one order, so that two servers do not wait for each other)
-          const { rows } = await run(`SELECT ${this.names} FROM ${table} WHERE ${q(key)} = ANY($1) AND ${this.mine(args)} ORDER BY ${q(key)} FOR UPDATE`, args),
-            there = new Map(rows.map((r) => [r[key], r]));
-          for (const [k, w] of was) if (JSON.stringify(there.has(k) && this.code.in(there.get(k))) !== JSON.stringify(!!w && this.code.in(w))) throw stale();
-          if (del.length) {
-            const a: unknown[] = [del.map((d) => d.key)];
-            const { rows } = await run(`DELETE FROM ${table} WHERE ${q(key)} = ANY($1) AND ${this.mine(a)} RETURNING ${q(key)}`, a);
-            if (rows.length !== del.length) throw refused("constraint", `a trigger of "${this.table}" keeps a row that was removed`);
-            for (const d of del) now.delete(d.key);
-          }
-          const back = this.columns.map((c) => `t.${q(c.name)}`).join(", ") + (this.o.found.ordered ? `, t.${q(AT)}` : "");
-          /** (a column, or a trigger, may make something else of it) */
-          const written = (given: any[][], rows: any[]): void => {
-            const kept = new Map(rows.map((r) => [r[key], r]));
-            for (const g of given) {
-              const r = kept.get(g[at]),
-                other = this.columns.find((c, i) => r?.[c.name] !== g[i]);
-              if (other) throw refused("constraint", `"${other.name}" would not be kept as it is (${other.type})`);
-              now.set(g[at], this.hold(r));
-            }
-          };
-          const given = (fresh: boolean): any[][] => put.filter((p) => !p.was === fresh).map((p) => this.code.in(p.row)),
-            old = given(false),
-            fresh = given(true);
-          if (old.length && this.columns.length > 1) {
-            const a: unknown[] = [json(old)],
-              set = this.columns.filter((c) => c.name !== key).map((c) => `${q(c.name)} = x.${q(c.name)}`);
-            written(old, (await run(`UPDATE ${table} AS t SET ${set.join(", ")} FROM jsonb_to_recordset($1::jsonb) ${as} WHERE t.${q(key)} = x.${q(key)} AND ${this.mine(a)} RETURNING ${back}`, a)).rows);
-          }
-          if (fresh.length) {
-            const a: unknown[] = [json(fresh)],
-              [room, value] = this.room === null ? ["", ""] : [`, ${q(this.o.room!)}`, `, $${a.push(this.room)}`];
-            const { rows } = await run(
-              `INSERT INTO ${table} AS t (${this.names}${room}) SELECT ${this.columns.map((c) => `x.${q(c.name)}`).join(", ")}${value} FROM jsonb_to_recordset($1::jsonb) ${as} ORDER BY x.${NTH} ON CONFLICT (${keysOf(this.o).map(q).join(", ")}) DO NOTHING RETURNING ${back}`,
-              a,
-            );
-            // (another server's came in this moment)
-            if (rows.length !== fresh.length) throw stale();
-            written(fresh, rows);
-          }
-        });
-      } catch (e: any) {
-        if (e.stale && !this.windowed) await this.read();
-        throw e;
+    const back = this.columns.map((c) => `t.${q(c.name)}`).join(", ") + (this.o.found.ordered ? `, t.${q(AT)}` : "");
+    /** (a column, or a trigger, may make something else of it) */
+    const written = (given: any[][], rows: any[]): void => {
+      const kept = new Map(rows.map((r) => [r[key], r]));
+      for (const g of given) {
+        const r = kept.get(g[at]),
+          other = this.columns.find((c, i) => r?.[c.name] !== g[i]);
+        if (other) throw refused("constraint", `"${other.name}" would not be kept as it is (${other.type})`);
+        now.set(g[at], this.hold(r));
       }
-      // (another server's row that came in after this one may have been heard of before)
-      if (!this.windowed) this.held = [...now.values()].sort(before);
-      if (this.o.found.restless) this.changed(false);
-    });
+    };
+    const given = (fresh: boolean): any[][] => put.filter((p) => !p.was === fresh).map((p) => this.code.in(p.row)),
+      old = given(false),
+      fresh = given(true);
+    if (old.length && this.columns.length > 1) {
+      const a: unknown[] = [json(old)],
+        set = this.columns.filter((c) => c.name !== key).map((c) => `${q(c.name)} = x.${q(c.name)}`);
+      written(old, (await run(`UPDATE ${table} AS t SET ${set.join(", ")} FROM jsonb_to_recordset($1::jsonb) ${as} WHERE t.${q(key)} = x.${q(key)} AND ${this.mine(a)} RETURNING ${back}`, a)).rows);
+    }
+    if (fresh.length) {
+      const a: unknown[] = [json(fresh)],
+        [room, value] = this.room === null ? ["", ""] : [`, ${q(this.o.room!)}`, `, $${a.push(this.room)}`];
+      const { rows } = await run(
+        `INSERT INTO ${table} AS t (${this.names}${room}) SELECT ${this.columns.map((c) => `x.${q(c.name)}`).join(", ")}${value} FROM jsonb_to_recordset($1::jsonb) ${as} ORDER BY x.${NTH} ON CONFLICT (${keysOf(this.o).map(q).join(", ")}) DO NOTHING RETURNING ${back}`,
+        a,
+      );
+      // (another server's came in this moment)
+      if (rows.length !== fresh.length) throw stale();
+      written(fresh, rows);
+    }
   }
 }

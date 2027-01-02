@@ -16,7 +16,7 @@ export function workerOf(at: string, client?: string): string[] {
     all = site ? [...site.rooms].map(([kind, text]) => ({ at: `rooms/${kind}`, ...readMarkup(text, components, `rooms/${kind}/server.html`) })) : [{ at: "", ...readMarkup(server, components) }],
     parts = all.flatMap((m) => m.parts),
     // (as `load` is asked for them)
-    modules = [...new Set([...all.flatMap((m) => [m.state, m.access].map((p) => (site ? posix.join(m.at, p) : p))), ...(site ? [site.app] : [])])],
+    modules = [...new Set([...all.flatMap((m) => [m.state, m.access].map((p) => (site ? posix.join(m.at, p) : p))), ...(site ? [site.app, ...states.filter((s) => s.startsWith("pages/"))] : [])])],
     q = JSON.stringify;
   // (Cloudflare gives them to who asks, before the program is asked)
   const files = listOf(join(dir, "public"), sentOf(dir, states, client)),

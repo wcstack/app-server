@@ -39,6 +39,8 @@ export interface Databases {
   /** What the names of the tags' own tables begin with, where the app's tables are beside them. */
   own: string;
   place(path: string | undefined, where: Where, no: (why: string) => never): string;
+  /** Files with the same one are one database. */
+  base(file: string): string;
   exists(file: string): boolean;
   /** A connection to look at it with; to an empty one when it is not there. */
   look(file: string): Database;
