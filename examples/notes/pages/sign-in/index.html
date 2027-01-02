@@ -1,0 +1,15 @@
+<title>Sign in</title>
+
+<h1>Sign in</h1>
+<p class="why" id="wrong" role="alert">The name or the password is wrong.</p>
+<p class="why" id="wait" role="alert">Too many wrong passwords for this name. Wait a while, and try again.</p>
+<p class="why" id="busy" role="alert">Too many people are signing in. Try again in a minute.</p>
+<p class="why" id="github" role="alert">Signing in with GitHub did not work. Try again.</p>
+<p class="why" id="github-off" role="alert">GitHub is not set up here: GITHUB_ID and GITHUB_SECRET.</p>
+<form method="post" action="/do/sign-in">
+  <p><label>Name <input name="name" required autocomplete="username"></label></p>
+  <p><label>Password <input name="password" type="password" required autocomplete="current-password"></label></p>
+  <button id="enter">Sign in</button>
+</form>
+<form method="post" action="/do/sign-in-github"><button id="with-github">Sign in with GitHub</button></form>
+<p><a href="/sign-up">Make an account</a></p>

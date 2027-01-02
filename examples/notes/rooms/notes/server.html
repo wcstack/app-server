@@ -1,0 +1,5 @@
+<!-- A room for each account alone. -->
+<wcs-state src="./state.js"></wcs-state>
+<wcs-server-access src="./access.js"></wcs-server-access>
+
+<wcs-server-sqlite path="./data/notes.db" table="note" room-column="account" data-wcs="rows: notes"></wcs-server-sqlite>

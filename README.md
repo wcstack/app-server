@@ -295,6 +295,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 
 - [`examples/todo`](examples/todo): one list for everybody, a clock that tidies up at night, a webhook that adds a task. Needs `TODO_HOOK_TOKEN`, the word the sender has to know.
 - [`examples/board`](examples/board): four pages, sign-in with a signed cookie, a common layout, forms that need no script, two boards with members and roles, a memo for each user alone, a notice in a text file, files to share. `/desk` shows two boards and the memo on one page; `/boards/red/print` does not connect. Needs `SESSION_SECRET`, 32 characters or more.
+- [`examples/notes`](examples/notes): notes for oneself. An account with a password, or GitHub ([Signing in](#signing-in)). Needs no variable, but GitHub needs `GITHUB_ID` and `GITHUB_SECRET`. Does not run at Cloudflare.
 - [`examples/cart`](examples/cart): no sign-in; each browser has its own cart. Orders go into a table. Needs no variable, but `COUPON=…` turns the coupon on.
 
 ## Commands
@@ -476,6 +477,25 @@ All but `receive`, `mcp` and `routes` is [`@wcstack/sync`'s `access`](https://gi
 
 **Rooms are what separates people.** Everybody in a room sees all that is shared there. What only one person may see belongs in a room of its own (`mode: "single"` with `authenticate`).
 
+### Signing in
+
+This package has no accounts. They go into `authenticate` and `routes`. There are two samples to copy from.
+
+| | [`examples/notes`](examples/notes) | [`examples/board`](examples/board) |
+|---|---|---|
+| How somebody is known | a password (scrypt), or GitHub (OAuth 2 with PKCE) | not at all: they pick a name. Put your own way there |
+| Who is signed in | in a file of the server; the cookie is a random word | in a signed cookie |
+| Signing out | is over at once, on every device if they like | a cookie that was copied is good until its time is over |
+| Where it runs | one server. For several, move the three tables of `accounts.js` to PostgreSQL | any number of servers, and Cloudflare |
+
+What `examples/notes` sees to:
+
+- Neither a password nor the word of a session is kept as it is. A name with wrong guesses has to wait, and however many come at once, two passwords are worked out at a time.
+- Who comes from GitHub is known by the number GitHub never changes. An account here with the same name or address is not taken for theirs.
+- What comes back from GitHub is taken only if this very browser asked for it.
+
+What is yours to add: checking an e-mail address, changing a password and having forgotten it (call `endAll` after a change), looking a password up among stolen ones, a limit for each address requests come from (in the proxy), a second factor.
+
 ## For agents (MCP)
 
 With `mcp` in access.js the app is an [MCP](https://modelcontextprotocol.io) server too, at `/mcp`: an agent such as Claude reads what the pages share, and calls the commands.
@@ -612,7 +632,7 @@ Each room, of each kind, becomes a [Durable Object](https://developers.cloudflar
 - A file is read through the server, too: this is not for large videos.
 - A change that touches several tables of one database is saved in one transaction. A table that refers to another (`references`) has its tag after that one's in `server.html`. A change that touches two databases or files is saved in one after the other. If the second refuses, the first is taken back; if the process is killed between the two, only the first has it.
 - `state.js` is one file: a page could not have what it imports.
-- No accounts and no passwords: `authenticate` asks yours.
+- No accounts and no passwords: `authenticate` asks yours. There are [samples](#signing-in).
 - `max` of an upload is 32 MB at most, and a form 16 MB, or one file.
 
 ## Developing it

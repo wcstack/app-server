@@ -1,0 +1,13 @@
+<title>Make an account</title>
+
+<h1>Make an account</h1>
+<p class="why" id="name" role="alert">A name has 2 to 30 letters, digits, - and _.</p>
+<p class="why" id="password" role="alert">A password has 15 to 200 characters.</p>
+<p class="why" id="taken" role="alert">Somebody has this name.</p>
+<p class="why" id="busy" role="alert">Too many people are signing in. Try again in a minute.</p>
+<form method="post" action="/do/sign-up">
+  <p><label>Name <input name="name" required minlength="2" maxlength="30" autocomplete="username"></label></p>
+  <p><label>Password, 15 characters or more <input name="password" type="password" required minlength="15" maxlength="200" autocomplete="new-password"></label></p>
+  <button id="enter">Make it</button>
+</form>
+<p><a href="/sign-in">Sign in</a></p>
