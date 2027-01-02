@@ -1,7 +1,8 @@
-// The three examples as their users have them: `wcs-app-server`, and a real browser. RUNTIMES=node,bun,deno (node); NODE_BIN, BUN and
+// The examples as their users have them: `wcs-app-server`, and a real browser. RUNTIMES=node,bun,deno (node); NODE_BIN, BUN and
 // DENO name the programs; WRANGLER=… runs them in what Cloudflare runs, too; with DATABASE_URL (PostgreSQL) one app runs on several servers, too, and with S3_AT (an S3, see README) one keeps its files there; CHROMIUM a browser that is not Playwright's own. Run it after `npm run build`.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -24,6 +25,21 @@ const until = async (what, f, ms = 10_000) => {
     if (Date.now() > end) throw new Error(`not in time: ${what}`);
   }
 };
+/** What of GitHub a sign-in needs: who goes there is "octo", and comes back at once. */
+const hub = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  if (url.pathname === "/login/oauth/authorize") {
+    const q = url.searchParams;
+    return res.writeHead(302, { location: `${q.get("redirect_uri")}?code=${q.get("code_challenge")}&state=${q.get("state")}` }).end();
+  }
+  let body = "";
+  for await (const d of req) body += d;
+  const f = new URLSearchParams(body),
+    ok = url.pathname === "/user" ? req.headers.authorization === "Bearer T" : f.get("client_secret") === "S" && createHash("sha256").update(f.get("code_verifier")).digest("base64url") === f.get("code");
+  res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(!ok ? { error: "bad" } : url.pathname === "/user" ? { id: 583231, login: "octo" } : { access_token: "T" }));
+});
+await new Promise((ok) => hub.listen(0, "127.0.0.1", ok));
+const HUB = `http://127.0.0.1:${hub.address().port}`;
 const SESSION_SECRET = "only for the test, and long enough";
 /** Of the agent of a member of the board. */
 const AGENT_TOKENS = '{"K3Y":"bob"}';
@@ -385,6 +401,54 @@ const apps = {
     wrong.push(...(await desk(server, dan, eve)), ...dan.wrong, ...eve.wrong);
     return wrong;
   },
+  async notes(server) {
+    await server.start("dev");
+    const enter = async (path, name, password, context) => {
+      const p = await person(server, path, context);
+      await p.page.fill("[name=name]", name);
+      await p.page.fill("[name=password]", password);
+      await p.page.click("#enter");
+      return p;
+    };
+    const ann = await enter("/sign-up", "Ann", "correct horse battery");
+    await ann.live();
+    assert.equal((await ann.text("#me"))[0], "Ann");
+    await ann.page.fill("#draft", "milk");
+    await ann.page.click("#add");
+    await until("the note", async () => (await values(ann.page, "#notes input"))[0] === "milk");
+    // wrong, and then right, in another browser: without a script
+    const there = await enter("/sign-in", "ann", "wrong horse battery", await browser.newContext({ javaScriptEnabled: false }));
+    assert.equal(await there.page.locator("#wrong").isVisible(), true);
+    assert.equal(await there.page.locator("#busy").isVisible(), false);
+    await there.page.fill("[name=name]", "ann");
+    await there.page.fill("[name=password]", "correct horse battery");
+    await there.page.click("#enter");
+    assert.equal((await there.text("#me"))[0], "Ann");
+    await there.page.fill("#draft", "bread");
+    await there.page.click("#add");
+    await until("the note of the other browser", async () => (await values(ann.page, "#notes input"))[1] === "bread");
+    // somebody with an account elsewhere: twice the same here, and no one else's notes
+    for (const n of [0, 1]) {
+      const octo = await person(server, "/sign-in");
+      await octo.page.click("#with-github");
+      await octo.page.waitForURL(`${server.at}/`);
+      await octo.live();
+      assert.equal((await octo.text("#me"))[0], "octo");
+      assert.equal(await octo.page.locator("#notes li").count(), n);
+      await octo.page.fill("#draft", "mine");
+      await octo.page.click("#add");
+      await nap(300);
+      assert.deepEqual(octo.wrong, []);
+      await octo.page.close();
+    }
+    // out on every device: the page that is open there is let go at once
+    await there.page.click("#out-all");
+    await there.page.waitForURL(/\/sign-in$/);
+    await until("the other page to be let go", async () => (await ann.text("#sync"))[0] === "signed-out");
+    await ann.page.goto(server.at);
+    assert.match(ann.page.url(), /\/sign-in$/);
+    return [...ann.wrong.filter((w) => !/WebSocket/.test(w)), ...there.wrong];
+  },
   async cart(server) {
     await server.start("dev");
     const a = await person(server),
@@ -541,7 +605,7 @@ async function many() {
     await end();
   }
 }
-/** The three as Workers. */
+/** They as Workers. (notes has its accounts in a file, which there is none of) */
 async function cloud(name) {
   const env = { todo: { TODO_HOOK_TOKEN: "T0KEN" }, cart: { COUPON: "S3CRET-COUPON", QUIET: "1000" }, board: { SESSION_SECRET } }[name],
     server = new Cloud(name, env),
@@ -614,7 +678,7 @@ async function clock() {
   }
 }
 const one = async (runtime, name) => {
-  const server = new Server(runtime, name, { TODO_HOOK_TOKEN: "T0KEN", COUPON: "S3CRET-COUPON", SESSION_SECRET }),
+  const server = new Server(runtime, name, { TODO_HOOK_TOKEN: "T0KEN", COUPON: "S3CRET-COUPON", SESSION_SECRET, GITHUB_ID: "I", GITHUB_SECRET: "S", GITHUB_AT: HUB, GITHUB_API: HUB }),
     from = Date.now();
   try {
     assert.deepEqual(await apps[name](server), []);
@@ -633,9 +697,10 @@ const one = async (runtime, name) => {
   }
 };
 try {
-  await Promise.all([...(process.env.WRANGLER ? [...only.map(cloud), ...(only.includes("todo") ? [clock()] : [])] : []), ...runtimes.flatMap((r) => only.map((n) => one(r, n))), ...(process.env.DATABASE_URL ? [many(), ...(process.env.S3_AT ? runtimes.map(bucket) : [])] : [])]);
+  await Promise.all([...(process.env.WRANGLER ? [...only.filter((n) => n !== "notes").map(cloud), ...(only.includes("todo") ? [clock()] : [])] : []), ...runtimes.flatMap((r) => only.map((n) => one(r, n))), ...(process.env.DATABASE_URL ? [many(), ...(process.env.S3_AT ? runtimes.map(bucket) : [])] : [])]);
 } finally {
   await browser.close();
+  hub.close();
   rmSync(base, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

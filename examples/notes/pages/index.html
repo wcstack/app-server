@@ -1,0 +1,13 @@
+<wcs-state src="/rooms/notes/state.js" enable-ssr></wcs-state>
+<h1>Notes of <span id="me" data-wcs="textContent: me"></span></h1>
+<p>Connection: <output id="sync" data-wcs="textContent: sync.state"></output></p>
+<form method="post" data-wcs="onsubmit#prevent: add">
+  <input id="draft" name="text" required maxlength="500" aria-label="New note" data-wcs="value: draft"> <button id="add" name="wcs-command" value="add(text)">Add</button>
+</form>
+<p role="alert" data-wcs="textContent: sync.error"></p>
+<ul id="notes">
+  <template data-wcs="for: notes">
+    <li><input aria-label="Note" data-wcs="value#onchange: .text"> <button aria-label="Remove" data-wcs="onclick: remove">×</button></li>
+  </template>
+</ul>
+<form method="post" action="/do/sign-out"><button id="out">Sign out</button> <button id="out-all" formaction="/do/sign-out?all">Sign out on every device</button></form>

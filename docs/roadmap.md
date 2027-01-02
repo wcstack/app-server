@@ -101,7 +101,7 @@ Pages fixed at build time, and a cache of what was drawn, were taken out. What d
 
 ### 1.0 Settled
 
-- Examples of signing in (password, OAuth, a signed cookie), a command that makes an app, names that no longer change.
+- Examples of signing in (password, OAuth, a signed cookie; done: `examples/notes` and `examples/board`), a command that makes an app, names that no longer change.
 - Run for real at those of AWS, Google Cloud and Azure that the guide names.
 - A review of the boundary by somebody from outside.
 - 1.0 of `@wc-bindable/remote` is out before it (decided 2026-12-31).
