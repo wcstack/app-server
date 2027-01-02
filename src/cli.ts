@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `wcs-app-server dev|start|sql|worker [dir]`: the app in a process that cannot make code from a string, reach a prototype by name, change a
+ * `wcs-app-server new <dir>`: a new app. `wcs-app-server dev|start|sql|worker [dir]`: the app in a process that cannot make code from a string, reach a prototype by name, change a
  * built-in, start another process or a worker, read outside the app and the packages, or write outside `<dir>/data`.
  */
 import { spawn } from "node:child_process";
@@ -8,14 +8,25 @@ import { existsSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [, , command = "", at = "."] = process.argv;
+const [, , command = "", at = ".", ...rest] = process.argv;
+if (command === "new") {
+  const { made } = await import("./new.js");
+  try {
+    for (const said of made(process.argv[3], rest)) console.info(said);
+    process.exit(0);
+  } catch (e: any) {
+    console.error(e.message);
+    process.exit(1);
+  }
+}
 if (!["dev", "start", "sql", "worker"].includes(command) || !["server.html", "pages"].some((n) => existsSync(join(at, n)))) {
-  console.error(`wcs-app-server dev [dir]     for writing the app: a table that is missing is made
+  console.error(`wcs-app-server new <dir>     makes <dir>, a small app to begin with (--like notes: another one)
+wcs-app-server dev [dir]     for writing the app: a table that is missing is made
 wcs-app-server start [dir]   for its users: a table is never changed
 wcs-app-server sql [dir]     prints what the tables still need
 wcs-app-server worker [dir]  writes [dir]/worker, the app as a program for Cloudflare Workers
 
-[dir] has server.html, index.html, and the files they name; or app.js, pages/ and rooms/.${command ? `\n\n"${command}" "${at}": ${["dev", "start", "sql", "worker"].includes(command) ? "there is no server.html, nor pages/" : "no such command"}` : ""}`);
+[dir] has server.html, index.html, and the files they name; or app.js, pages/ and rooms/.${command ? `\n\n"${command}" "${at}": ${["dev", "start", "sql", "worker"].includes(command) ? "there is no server.html, nor pages/. `wcs-app-server new <dir>` makes an app" : "no such command"}` : ""}`);
   process.exit(2);
 }
 if (command === "worker") {

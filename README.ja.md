@@ -30,14 +30,17 @@
 
 ## 始める
 
-空のフォルダーで、Node.js 22.13以降を使います。
+Node.js 22.13以降を使います。
 
 ```bash
-npm init -y && npm pkg set type=module
-npm install @wcstack/app-server
+npx @wcstack/app-server new tasks
+cd tasks && npm install
+npm run dev                  # http://localhost:3000/
 ```
 
-次に、4つのファイルを置きます。
+二つのウィンドウで開くと、片方で足したものがもう片方にも出ます。作業は `data/tasks.db` に入っています。`--like notes` を付けると、[例](#例)の一つから始まります(`todo`、`cart`、`notes`、`board`)。
+
+アプリは、次の4つのファイルです。
 
 ```html
 <!-- index.html -->
@@ -95,12 +98,6 @@ export default {
   write: { "items.*": true },
 };
 ```
-
-```bash
-npx wcs-app-server dev       # http://localhost:3000/
-```
-
-二つのウィンドウで開くと、片方で足したものがもう片方にも出ます。作業は `data/tasks.db` に入っています。
 
 ## ページと部屋を増やす
 
@@ -301,6 +298,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ## コマンド
 
 ```
+wcs-app-server new <dir>     新しいアプリのフォルダーを作る。--like notes で、例の一つから
 wcs-app-server dev [dir]     作るとき: 足りない表や列を作る。ページの間違いを詳しく言う
 wcs-app-server start [dir]   使ってもらうとき: 表は変えない
 wcs-app-server sql [dir]     表にまだ要るSQLを表示する

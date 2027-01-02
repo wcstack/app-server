@@ -26,6 +26,10 @@ for (const [, code, name] of readFileSync(join(root, "README.md"), "utf8").repla
   names.push(name);
 }
 assert.deepEqual(names, ["index.html", "state.js", "server.html", "access.js"]);
+// the command makes the same four, and an app that runs where it is
+assert.match(run(dir, "npx wcs-app-server new made"), /npm run dev/);
+for (const name of names) assert.equal(readFileSync(join(dir, "made", name), "utf8").replaceAll("\r\n", "\n"), readFileSync(join(dir, name), "utf8"), name);
+assert.match(run(join(dir, "made"), "npx wcs-app-server sql"), /CREATE TABLE task /);
 
 /** The command as `npx` finds it; ended without a word, as Windows does. */
 async function served(command, use, env = {}) {

@@ -30,14 +30,17 @@ A whole web app from four files. The page is written with [wcstack](https://gith
 
 ## Start
 
-In an empty directory, with Node.js 22.13 or later:
+With Node.js 22.13 or later:
 
 ```bash
-npm init -y && npm pkg set type=module
-npm install @wcstack/app-server
+npx @wcstack/app-server new tasks
+cd tasks && npm install
+npm run dev                  # http://localhost:3000/
 ```
 
-Then the four files:
+Open it in two windows: what one adds, the other shows. The tasks are in `data/tasks.db`. `--like notes` begins with one of the [examples](#examples) (`todo`, `cart`, `notes`, `board`).
+
+The app is these four files:
 
 ```html
 <!-- index.html -->
@@ -95,12 +98,6 @@ export default {
   write: { "items.*": true },
 };
 ```
-
-```bash
-npx wcs-app-server dev       # http://localhost:3000/
-```
-
-Open it in two windows: what one adds, the other shows. The tasks are in `data/tasks.db`.
 
 ## More pages, more rooms
 
@@ -301,6 +298,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ## Commands
 
 ```
+wcs-app-server new <dir>     makes the directory of a new app. --like notes: a copy of one of the examples
 wcs-app-server dev [dir]     for writing the app: a missing table or column is made, and the page says what is wrong in it at length
 wcs-app-server start [dir]   for its users: a table is never changed
 wcs-app-server sql [dir]     prints the SQL that the tables still need
