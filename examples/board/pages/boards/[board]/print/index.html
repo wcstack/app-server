@@ -1,0 +1,12 @@
+<title data-wcs="textContent: heading">Board</title>
+
+<!-- what the board has now, for paper: nothing to wait for, so no connection (and no script for one) -->
+<wcs-state src="/rooms/board/state.js" room="{board}" connect="no" enable-ssr></wcs-state>
+<h1 data-wcs="textContent: heading"></h1>
+<p><output id="sync" data-wcs="textContent: sync.state"></output>. <a data-wcs="href: url">Back to the board</a></p>
+<p id="notice" data-wcs="textContent: notice"></p>
+<ol id="cards">
+  <template data-wcs="for: cards">
+    <li><span class="title" data-wcs="textContent: .title"></span> (<span class="owner" data-wcs="textContent: .owner"></span>)</li>
+  </template>
+</ol>

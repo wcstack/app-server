@@ -23,6 +23,12 @@ export default defineState({
   get heading() {
     return `Board ${this.board}`;
   },
+  get url() {
+    return `/boards/${this.board}`;
+  },
+  get printed() {
+    return `${this.url}/print`;
+  },
   // for the page's convenience only: the server decides
   get isAdmin() {
     return this.sync?.user?.role === "admin";

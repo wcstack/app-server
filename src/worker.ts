@@ -2,14 +2,14 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { components } from "./components/cloudflare.js";
-import { listOf } from "./files.js";
+import { listOf, PARTS } from "./files.js";
 import { readMarkup } from "./markup.js";
-import { sentOf, textsOf } from "./open.js";
+import { clientOf, partsOf, sentOf, textsOf } from "./open.js";
 import { place } from "./place.js";
 
 const FIRST = "// Made by `wcs-app-server worker`: do not edit.\n";
 /** What is made anew each time, and what is made once and is then the app's own. Gives what there is to say. */
-export function workerOf(at: string, client?: string): string[] {
+export function workerOf(at: string, client = clientOf(false)): string[] {
   const dir = realpathSync(resolve(at)),
     out = join(dir, "worker"),
     { states, site, server, index: html } = textsOf(dir, components, (html) => html),
@@ -37,9 +37,10 @@ export function workerOf(at: string, client?: string): string[] {
   for (const [url, file] of files) {
     const to = join(out, "public", url);
     mkdirSync(dirname(to), { recursive: true });
-    copyFileSync(file, to);
+    if (typeof file === "string") copyFileSync(file, to);
+    else writeFileSync(to, file.text);
   }
-  if (!files.has("/_headers")) writeFileSync(join(out, "public", "_headers"), "/*\n  X-Content-Type-Options: nosniff\n");
+  if (!files.has("/_headers")) writeFileSync(join(out, "public", "_headers"), `/*\n  X-Content-Type-Options: nosniff\n${PARTS}*\n  Cache-Control: public, max-age=31536000, immutable\n`);
   const from = (path: string): string => q(relative(out, resolve(dir, path)).replaceAll("\\", "/"));
   writeFileSync(
     index,
@@ -54,6 +55,7 @@ const { worker, Room } = onCloudflare({
   modules: { ${modules.map((m, i) => `${q(m)}: module${i}`).join(", ")} },
   texts: ${q(texts)},
   files: ${q([...files.keys()])},
+  parts: ${q(partsOf(client))},
 });
 export { Room };
 export default worker;

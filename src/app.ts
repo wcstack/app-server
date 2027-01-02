@@ -14,6 +14,7 @@ import { type Ask, type Asked, askedOf, checked, FIELD } from "./forms.js";
 import { Addresses, type Markup, type Part, readMarkup, type Tags } from "./markup.js";
 import { type McpAccess, mcpOf, toolsOf } from "./mcp.js";
 import { keyOf, type PageHtml, pageOf, Pages, type Put, unmarked } from "./pages.js";
+import { asking, type Parts } from "./parts.js";
 import { Pace } from "./pace.js";
 import { inside, meet, overlap, ROOM } from "./place.js";
 import { fieldsOf } from "./shape.js";
@@ -69,6 +70,8 @@ export interface AppOptions {
   file(pathname: string, req: Request): Response | Promise<Response> | null;
   /** Tables that are missing are made (`dev`). */
   develop: boolean;
+  /** The parts of the page's script; undefined: it is one file, with all of them. */
+  parts?: Parts | undefined;
   /** Every how many ms each connection is looked at again. */
   recheck: number;
   on: Platform;
@@ -180,12 +183,14 @@ async function read(options: AppOptions, links: Linked): Promise<Read> {
     },
     forget = (): void => whos.forEach((w) => w.forget());
   if (!site) {
-    const page = pageOf("", index, null, "index.html"),
-      one = await said(null, readMarkup(server, on.components), options, links, {}, null, asked),
+    pageOf("", index, null, "index.html");
+    const one = await said(null, readMarkup(server, on.components), options, links, {}, null, asked),
       { markup, routes } = one;
-    page.states[0]!.src = markup.state;
     several([one], options);
-    const read = { kinds: [one], pages: new Pages([page]), routes, signIn: markup.signIn, addresses: markup.addresses, own: new Map(), forget };
+    // (read again with the address of its script: nothing else is another)
+    const whole = pageOf("", asking(index, [one.state], options.parts, true), null, "index.html");
+    whole.states[0]!.src = markup.state;
+    const read = { kinds: [one], pages: new Pages([whole]), routes, signIn: markup.signIn, addresses: markup.addresses, own: new Map(), forget };
     drawable(read);
     return read;
   }
@@ -217,6 +222,13 @@ async function read(options: AppOptions, links: Linked): Promise<Read> {
     if (state.$remote) throw new Error(`${file}: $remote: a page's own state is shared with nobody: that is a room in rooms/`);
     own.set(file, state);
   }
+  read.pages = new Pages(
+    [...site.pages].map(([dir, html], i) => {
+      const { file, states } = pages[i]!,
+        of = states.map((s) => (s.file === null ? kinds.find((k) => k.kind === s.kind)!.state : own.get(s.file)));
+      return pageOf(dir, asking(html, of, options.parts, states.some((s) => s.live)), site.rooms, file);
+    }),
+  );
   drawable(read);
   return read;
 }
@@ -656,7 +668,12 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
       rooms,
       cookie,
       values: got.map((g, i) => {
-        if (!g || "values" in g) return g && g.values;
+        if (!g) return g;
+        if ("values" in g) {
+          const { status } = asks[i]!.said.state.$remote;
+          // (nothing of it changes before the page is loaded anew)
+          return page.states[i]!.live || !status ? g.values : { ...g.values, ...planted(g.values, `${status}.state`, "drawn") };
+        }
         if (typeof g.why !== "number") console.error(g.why);
         const { state, first } = asks[i]!.said,
           { status } = state.$remote;
@@ -789,7 +806,7 @@ async function made(options: AppOptions, links: Linked): Promise<App> {
     if (found) return page(req, found.page, found.names);
     // (one address for one page)
     if (pathname !== "/" && pathname.endsWith("/") && !pathname.startsWith("//") && pages.find(pathname.slice(0, -1))) return empty(308, { location: pathname.slice(0, -1) + search });
-    return site.missing === undefined ? empty(404) : new Response(site.missing, { status: 404, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    return site.missing === undefined ? empty(404) : new Response(asking(site.missing, [], options.parts, false), { status: 404, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   }
   return {
     allowed,

@@ -9,6 +9,8 @@ export interface Put {
   kind: string | null;
   /** As it is written; null in an app of one page. */
   src: string | null;
+  /** The page stays connected to it. Else it has what there was when it was drawn. */
+  live: boolean;
   /** The name of the room, or `{name}`; null: there is one only for who asks. */
   room: string | null;
   /** Where in the page's state it is; null: it is the page's state. */
@@ -93,7 +95,8 @@ export function pageOf(dir: string, html: string, rooms: { has(kind: string): bo
       },
     };
   if (!rooms) {
-    states.push({ kind: null, src: null, room: null, mount: null, file: null });
+    if ([...elements(body)].some(([n]) => n.tagName === "wcs-state" && n.attrs.some((a: any) => a.name === "connect"))) no("connect= is for the rooms of an app with pages/ and rooms/");
+    states.push({ kind: null, src: null, live: true, room: null, mount: null, file: null });
     page.asks = formsOf(body, states, no);
     return page;
   }
@@ -103,14 +106,16 @@ export function pageOf(dir: string, html: string, rooms: { has(kind: string): bo
     mounted = false;
   for (const [n, within] of elements(body)) {
     if (n.tagName !== "wcs-state") continue;
-    const { src, room, mount, "remote-url": url }: Record<string, string | undefined> = Object.fromEntries(n.attrs.map((a: any) => [a.name, a.value])),
+    const { src, room, mount, connect, "remote-url": url }: Record<string, string | undefined> = Object.fromEntries(n.attrs.map((a: any) => [a.name, a.value])),
       said = `<wcs-state${src === undefined ? "" : ` src="${src}"`}>`,
       at = n.sourceCodeLocation.attrs,
       write = (name: string, text: (mark: string) => string): void => void other.unshift([at[name].startOffset - from, at[name].endOffset - from, text]);
     if (mount !== undefined) mounted = true;
     else if (first !== null) no(`${first} and ${said}: a page has one state, and the others have a place in it: mount="…"`);
     else first = said;
+    if (connect !== undefined && (connect !== "no" || !src?.startsWith("/rooms/"))) no(`<wcs-state connect="${connect}">: connect="no", for a room: what it has when the page is drawn, and no connection`);
     if (src?.startsWith("/rooms/")) {
+      const live = connect === undefined;
       const kind = src.split("/")[2]!,
         i = states.length;
       if (within) no(`${said} is in a <template>: a page is in its rooms from the start`);
@@ -120,17 +125,17 @@ export function pageOf(dir: string, html: string, rooms: { has(kind: string): bo
         const name = /^\{([\w-]+)\}$/.exec(room)?.[1];
         if (name === undefined ? !ROOM.test(room) : !names.includes(name)) no(`<wcs-state room="${room}">: the name of a room, or {name} for what is at [name] in the address`);
       }
-      states.push({ kind, src, room: room ?? null, mount: mount ?? null, file: null });
+      states.push({ kind, src, live, room: room ?? null, mount: mount ?? null, file: null });
       const edits: [string, (mark: string) => string][] = [
         // (two rooms of one kind have one file, and each its own values)
-        ["src", (mark) => `src="${src}#${mark}${i}." remote-url="/wcs-state?kind=${kind}${room === undefined ? "" : `&amp;room=${mark}${i}.`}"`],
+        ["src", (mark) => live ? `src="${src}#${mark}${i}." remote-url="/wcs-state?kind=${kind}${room === undefined ? "" : `&amp;room=${mark}${i}.`}"` : `src="${stillOf(src)}#${mark}${i}."`],
         ...(room === undefined ? [] : [["room", (mark: string) => `room="${mark}${i}."`] as [string, (mark: string) => string]]),
       ];
       for (const [name, text] of edits.sort(([a], [b]) => at[a].startOffset - at[b].startOffset)) write(name, text);
     } else if (src !== undefined && /^\.\/[\w.-]+\.js$/.test(src)) {
       const own = ["pages", ...way, src.slice(2)].join("/");
       if (room !== undefined) no(`${said} has room="${room}", and is no room's: /rooms/…/state.js`);
-      states.push({ kind: null, src, room: null, mount: mount ?? null, file: own });
+      states.push({ kind: null, src, live: false, room: null, mount: mount ?? null, file: own });
       write("src", () => `src="${addressOfFile(own)}"`);
     }
   }
@@ -187,11 +192,13 @@ export function framed(outer: string, html: string, file: string): string | null
 }
 /** Whether a page that is sent as it is has something that would have to be drawn. */
 export const isDrawn = (html: string): boolean => [...elements(parse(html))].some(([n]) => n.tagName === "wcs-state" || n.attrs.some((a: any) => a.name === "data-wcs"));
+/** The address of a room's state.js without its connection. */
+export const stillOf = (src: string): string => src.replace(/(?=\.\w+$)/, ".still");
 /** What was drawn, with the name of each room at its place. */
 export const unmarked = (html: string, mark: string, rooms: (string | null)[]): string =>
   html.replace(new RegExp(`(#?)${mark}(\\d+)\\.`, "g"), (_, src, i) => (src ? "" : rooms[i]!));
 /** By what the state of `page.states[i]` is known when the page with `mark` is drawn. */
-export const keyOf = ({ kind, src, file }: Put, i: number, mark: string): string => (file ? addressOfFile(file) : kind === null ? src! : `${src}#${mark}${i}.`);
+export const keyOf = ({ kind, src, live, file }: Put, i: number, mark: string): string => (file ? addressOfFile(file) : kind === null ? src! : `${live ? src : stillOf(src!)}#${mark}${i}.`);
 
 export class Pages {
   /** A name that is written out comes before any. */

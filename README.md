@@ -24,7 +24,7 @@ A whole web app from four files. The page is written with [wcstack](https://gith
 | `server.html` | the server only | where each shared path is kept, and what else happens |
 | `access.js` | the server only | who may enter, what may come in, who may change what |
 
-`public/` beside them is what a browser may fetch as it is. Nothing else in the directory is sent: a request is looked up among the files of `public/`, `state.js` and `/wcs-client.js` (this package's script for the page).
+`public/` beside them is what a browser may fetch as it is. Nothing else in the directory is sent: a request is looked up among the files of `public/`, `state.js` and `/wcs-client.js` (this package's script for the page) with its parts.
 
 [`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync) does the sharing: it judges a change, saves it, and only then sends it to the others. Use that package alone when you have a server already. This one is for when you do not want to write one.
 
@@ -177,6 +177,31 @@ Each room gets a place in the page's state (`mount`). Its state.js is used as it
 
 `/desk` of [`examples/board`](examples/board) is this page.
 
+### A page that does not connect
+
+A page that is only looked at says `connect="no"` of a room. It keeps what there was when it was drawn, and what others change is not seen before it is loaded again.
+
+```html
+<!-- pages/boards/[board]/print/index.html -->
+<wcs-state src="/rooms/board/state.js" room="{board}" connect="no" enable-ssr></wcs-state>
+<h1 data-wcs="textContent: heading"></h1>
+<ol><template data-wcs="for: cards"><li data-wcs="textContent: .title"></li></template></ol>
+```
+
+- **Who may see it is no other.** `authenticate` and `room` are asked as for a page that connects, and the room's state.js is used as it is.
+- The `state` of its `status` is `drawn`. What is written to a shared path changes on this page alone and reaches nobody: for writing there are [forms with `wcs-command`](#forms-that-need-no-script).
+- It is for rooms only (`/rooms/…`). A page may have rooms that connect beside some that do not.
+
+**A page is sent the parts of the script that it uses.** In `start` and at Cloudflare the server chooses them for each page and writes them into the address of `/wcs-client.js`. A page on which no room connects gets neither a WebSocket nor the code that syncs.
+
+| The page | Brotli | gzip |
+|---|---|---|
+| no room connects | 34 KB | 37 KB |
+| a room connects | 49 KB | 54 KB |
+| a room connects, and there is a `mount` | 58 KB | 64 KB |
+
+A state with `$watch`, `$stream` or `$recursion` brings the part for it. Of a page with a `<script>` of its own nobody knows what it will use, so it gets all parts but the connection. `$features: ["temporal"]` in a state asks for one by name.
+
 ## The page as a document
 
 ### Bindings in `<head>`
@@ -269,7 +294,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ```
 
 - [`examples/todo`](examples/todo): one list for everybody, a clock that tidies up at night, a webhook that adds a task. Needs `TODO_HOOK_TOKEN`, the word the sender has to know.
-- [`examples/board`](examples/board): three pages, sign-in with a signed cookie, a common layout, forms that need no script, two boards with members and roles, a memo for each user alone, a notice in a text file, files to share. `/desk` shows two boards and the memo on one page. Needs `SESSION_SECRET`, 32 characters or more.
+- [`examples/board`](examples/board): four pages, sign-in with a signed cookie, a common layout, forms that need no script, two boards with members and roles, a memo for each user alone, a notice in a text file, files to share. `/desk` shows two boards and the memo on one page; `/boards/red/print` does not connect. Needs `SESSION_SECRET`, 32 characters or more.
 - [`examples/cart`](examples/cart): no sign-in; each browser has its own cart. Orders go into a table. Needs no variable, but `COUPON=…` turns the coupon on.
 
 ## Commands
@@ -363,6 +388,7 @@ With a `url-env` in `server.html`, any number of servers may run the app behind 
 - What `access.js` keeps itself is not seen by this check. A `Map` of sign-ins has to be in the database, or in a signed cookie as in `examples/board`.
 - The servers tell each other by `LISTEN` and `NOTIFY`, so the address has to be the database's own, not that of a pooler such as PgBouncer.
 - A server that loses the database goes on. A change is refused meanwhile (`not saved: unavailable`), and what it missed is read once the connection is back.
+- While servers with an old and a new version of this package run side by side, a new page may ask an old server for a part of its script. Without it the page stays as it was drawn until it is loaded again. Have the load balancer send each person to one server while you replace them.
 
 ### `<wcs-server-session>`
 
@@ -579,7 +605,7 @@ Each room, of each kind, becomes a [Durable Object](https://developers.cloudflar
 ## What it does not do
 
 - **Give an app of the four files a second page.** It has one, `/`; what is after the `?` reaches the page, `room` and the drawing (`/?board=home`).
-- **Compress pages, `state.js`, or what is in `public/`.** Put a proxy or a CDN that compresses in front. `/wcs-client.js` is sent compressed (57 KB with Brotli, 65 KB with gzip, 184 KB as it is). In the address that `index.html` asks for it with, `start` puts a mark of its content (`?v=…`), so a browser does not ask again until there is another version. On Cloudflare Workers there is no mark, and Cloudflare in front of it compresses.
+- **Compress pages, `state.js`, or what is in `public/`.** Put a proxy or a CDN that compresses in front. `/wcs-client.js` and its parts (`/wcs-client/…`) are sent compressed. In the address that `index.html` asks for it with, `start` puts a mark of its content (`?v=…`), and the names of the parts have one, so a browser does not ask again until there is another version. On Cloudflare Workers `/wcs-client.js` has no mark, and Cloudflare in front of it compresses.
 - **Limit the memory of `mode: "single"`.** Each visitor who has changed something has a state of their own in memory, about 100 KB in `examples/cart`, for 30 minutes after they have left. There may be 10,000 at once, so count on up to 1 GB. No setting changes either number yet.
 - One server for each `data/`. Two may overlap while one replaces the other.
 - PostgreSQL and buckets have been tried on one machine, the buckets with programs that speak like the three storages. No cloud has been tried yet.
