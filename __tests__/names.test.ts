@@ -23,6 +23,10 @@ it.each(docs)("%s のタグと属性は、読まれるものと同じ", async (d
   expect(unknown).toContain("nothing");
   for (const a of access!) expect(await read(`src="./a.js" ${a === "src" ? "" : `${a}="1"`}`), a).not.toBe(unknown.replace("nothing", a));
 });
+it("前の名前 url-env には、今の名前を答える", async () => {
+  for (const tag of ["wcs-server-postgres", "wcs-server-session", "wcs-server-uploads"])
+    expect(await fails(() => readMarkup(`<wcs-state src="./state.js"></wcs-state><wcs-server-access src="./a.js"></wcs-server-access><${tag} url-env="X" data-wcs="rows: a"></${tag}>`, cloud))).toMatch(/url-env>: since 0\.9 it is called database-env/);
+});
 it.each(docs)("%s の型、環境変数、コマンドは、あるものと同じ", (doc) => {
   const body = text(doc),
     exported = [...text("src/exports.ts").matchAll(/\{ ([^}]+) \}/g)].flatMap((m) => m[1]!.split(", ")).sort(),

@@ -13,13 +13,13 @@ interface Options {
 /** Those somebody is in, for the clock that tidies up. */
 const visited = new Set<PostgresSession>();
 
-/** `<wcs-server-session url-env table days max>`: as with `path`, for an app that several servers run. */
+/** `<wcs-server-session database-env table days max>`: as with `path`, for an app that several servers run. */
 export class PostgresSession extends Shared {
-  static readonly attributes = ["url-env", "table", "days", "max"];
+  static readonly attributes = ["database-env", "table", "days", "max"];
   static readonly wcBindable = declare(["value"], ["value"]);
   static readonly stores = { value: "save" };
 
-  static check({ "url-env": env, table = "", days, max }: Attrs, where: Where): Options {
+  static check({ "database-env": env, table = "", days, max }: Attrs, where: Where): Options {
     const no = (why: string): never => {
       throw new Error(`<wcs-server-session table="${table}">: ${why}`);
     };

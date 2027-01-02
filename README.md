@@ -305,7 +305,7 @@ wcs-app-server sql [dir]     prints the SQL that the tables still need
 wcs-app-server worker [dir]  makes the program for Cloudflare Workers
 ```
 
-**The tables are yours.** With `start`, a table that is not as `server.html` says stops the server, and the message has the SQL that would make it so. Run it yourself, or put it into your migrations. (With PostgreSQL `start` needs no right to make anything.) Neither command ever changes a column's type, a key, or a row. A missing index, or a constraint the table was made without, is only a warning. (`<wcs-server-session path>` keeps its values in a file of its own and makes its one table by itself; with `url-env` its table is yours like the others.)
+**The tables are yours.** With `start`, a table that is not as `server.html` says stops the server, and the message has the SQL that would make it so. Run it yourself, or put it into your migrations. (With PostgreSQL `start` needs no right to make anything.) Neither command ever changes a column's type, a key, or a row. A missing index, or a constraint the table was made without, is only a warning. (`<wcs-server-session path>` keeps its values in a file of its own and makes its one table by itself; with `database-env` its table is yours like the others.)
 
 | Variable | Meaning |
 |---|---|
@@ -324,10 +324,10 @@ Each one has `data-wcs`, without filters. A tag, an attribute or a path it does 
 |---|---|---|
 | `<wcs-server-access>` | none | `src` (access.js), `sign-in` (where somebody unknown is sent), `unsaved` (shared paths that may be lost), `instances="one"` (see [several servers](#several-servers)), `rate` and `user-rate` (see [how fast a page may write](#how-fast-a-page-may-write)) |
 | `<wcs-server-sqlite>` | `rows` | `path` `table` `columns` `key` (`id`) `index` `room-column` or `shared`, `poll` |
-| `<wcs-server-postgres>` | `rows` | `url-env` `table` `columns` `key` (`id`) `index`, `room-column` or `shared` |
-| `<wcs-server-session>` | `value` | `path` `poll`, or `url-env` `table`; `days` (30) `max` |
+| `<wcs-server-postgres>` | `rows` | `database-env` `table` `columns` `key` (`id`) `index`, `room-column` or `shared` |
+| `<wcs-server-session>` | `value` | `path` `poll`, or `database-env` `table`; `days` (30) `max` |
 | `<wcs-server-file>` | `value` | `path` `type` (`json` / `text`) `readonly` `max` `poll` |
-| `<wcs-server-uploads>` | `files` | `path` `poll`, or `bucket-env` `url-env` `table`; `url` `accept` `max` `max-files` `max-total` |
+| `<wcs-server-uploads>` | `files` | `path` `poll`, or `bucket-env` `database-env` `table`; `url` `accept` `max` `max-files` `max-total` |
 | `<wcs-server-directory>` | `files` | `path` `url` `accept` `max-files` `poll` |
 | `<wcs-server-env>` | `value` | `name` `type` (`text` / `number` / `flag`) `default` `public` |
 | `<wcs-server-schedule>` | `eventToken.fired` | `every` (ms), or `at` (`03:00`, the server's time) |
@@ -356,7 +356,7 @@ The changes of a room are made one after another, so a page that writes without 
 
 ### `<wcs-server-postgres>`
 
-The same, in PostgreSQL. `url-env` is the name of the variable that has the address (`postgres://user:password@host:5432/name?sslmode=verify-full`); the address itself is never in `server.html`.
+The same, in PostgreSQL. `database-env` is the name of the variable that has the address (`postgres://user:password@host:5432/name?sslmode=verify-full`); the address itself is never in `server.html`.
 
 - A column is `text`, `integer` (64 bits), `real` or `boolean`. In a table that is there already, `varchar`, `smallint` and `real` will do as well.
 - The table needs a key of just `key` and the room's column: its primary key, or a unique index over columns that are not null.
@@ -375,11 +375,11 @@ CREATE TRIGGER wcs_tell AFTER INSERT OR UPDATE OR DELETE ON orders FOR EACH STAT
 
 ### Several servers
 
-With a `url-env` in `server.html`, any number of servers may run the app behind a load balancer; what one saves reaches the pages of the others at once. [`examples/cart`](examples/cart) needs two other tags for that:
+With a `database-env` in `server.html`, any number of servers may run the app behind a load balancer; what one saves reaches the pages of the others at once. [`examples/cart`](examples/cart) needs two other tags for that:
 
 ```html
-<wcs-server-session url-env="DATABASE_URL" table="cart_session" data-wcs="value: cart"></wcs-server-session>
-<wcs-server-postgres url-env="DATABASE_URL" table="orders" room-column="buyer"
+<wcs-server-session database-env="DATABASE_URL" table="cart_session" data-wcs="value: cart"></wcs-server-session>
+<wcs-server-postgres database-env="DATABASE_URL" table="orders" room-column="buyer"
   data-wcs="rows: orders"></wcs-server-postgres>
 ```
 
@@ -408,7 +408,7 @@ A file is on the disk under a name the server made. Its content has to begin as 
 For an app on several servers the list goes into PostgreSQL, and the content into object storage. The page, `state.js` and `access.js` stay as they are.
 
 ```html
-<wcs-server-uploads bucket-env="FILES_BUCKET" url-env="DATABASE_URL" table="file" url="/files" accept=".png,.pdf" data-wcs="files: files"></wcs-server-uploads>
+<wcs-server-uploads bucket-env="FILES_BUCKET" database-env="DATABASE_URL" table="file" url="/files" accept=".png,.pdf" data-wcs="files: files"></wcs-server-uploads>
 ```
 
 | Storage | What `FILES_BUCKET` is | Who asks |
@@ -611,7 +611,7 @@ Each room, of each kind, becomes a [Durable Object](https://developers.cloudflar
 |---|---|
 | `<wcs-server-sqlite>`, `<wcs-server-session path>` | in the room's own database. Rooms are made while the app runs, so missing tables and columns are made by themselves; nothing that is there is changed. `shared` is refused |
 | `<wcs-server-file>` | a row of that database. With `readonly` it comes with the program |
-| `<wcs-server-uploads>` | `bucket-env` is the name of an R2 binding, without `url-env` and `table`. A file is 12 MB at most |
+| `<wcs-server-uploads>` | `bucket-env` is the name of an R2 binding, without `database-env` and `table`. A file is 12 MB at most |
 | `<wcs-server-schedule>` | `at` is UTC. A room that sleeps is woken. A new or changed clock begins in a room when somebody comes there next |
 | `<wcs-server-env>`, `<wcs-server-webhook>` | as elsewhere |
 | `<wcs-server-postgres>`, `<wcs-server-directory>` | refused |

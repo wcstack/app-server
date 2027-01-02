@@ -23,13 +23,13 @@ From 1.0 on, a name that is here keeps its meaning until the next major. There m
 |---|---|
 | `wcs-server-access` | `src` `sign-in` `unsaved` `instances` `rate` `user-rate` |
 | `wcs-server-sqlite` | `path` `table` `key` `columns` `index` `poll` `room-column` `shared` |
-| `wcs-server-postgres` | `url-env` `table` `key` `columns` `index` `room-column` `shared` |
+| `wcs-server-postgres` | `database-env` `table` `key` `columns` `index` `room-column` `shared` |
 | `wcs-server-session` | `path` `days` `max` `poll` |
-| `wcs-server-session[url-env]` | `url-env` `table` `days` `max` |
+| `wcs-server-session[database-env]` | `database-env` `table` `days` `max` |
 | `wcs-server-file` | `path` `type` `max` `poll` `readonly` |
 | `wcs-server-directory` | `path` `url` `accept` `max-files` `poll` |
 | `wcs-server-uploads` | `path` `url` `accept` `max` `max-files` `max-total` `poll` |
-| `wcs-server-uploads[bucket-env]` | `bucket-env` `url-env` `table` `url` `accept` `max` `max-files` `max-total` |
+| `wcs-server-uploads[bucket-env]` | `bucket-env` `database-env` `table` `url` `accept` `max` `max-files` `max-total` |
 | `wcs-server-env` | `name` `type` `default` `public` |
 | `wcs-server-schedule` | `every` `at` |
 | `wcs-server-webhook` | `url` `token-env` `signed` `secret-env` `shape` |
@@ -71,7 +71,4 @@ What can be imported: `refuse`, and the types `AppAccess` `RoomAccess` `SiteAcce
 
 `PORT` `HOST` `ORIGINS` `PG_CONNECTIONS` `RECHECK` `CAGE`, and `QUIET` at Cloudflare. The names that a cloud has settled (`AWS_…` and the like) are that cloud's.
 
-## To decide before
-
-- **Whether `url-env` becomes `database-env`.** `url` is an address of the site, and `url-env` the variable that says where the database is; `<wcs-server-uploads>` has both. `bucket-env`, `token-env` and `secret-env` all say what the variable is for.
-- The units stay as they are, is the proposal: `every`, `poll`, `RECHECK` and `QUIET` in milliseconds, `days` in days, `rate` a second, `max` in bytes.
+Units: `every`, `poll`, `RECHECK` and `QUIET` are milliseconds, `days` days, `rate` a second, `max` bytes. An attribute that ends in `-env` is given the name of the variable that has the value.

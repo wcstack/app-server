@@ -2,6 +2,11 @@
 
 `@wcstack/app-server` has its own version, apart from wcstack's. Until 1.0 a minor may change names.
 
+## 0.9.0
+
+- **`url-env` is called `database-env` now** (`<wcs-server-postgres>`, `<wcs-server-session>`, `<wcs-server-uploads>`): `url` is an address of the site, and this is where the database is. Write the new name in server.html; with the old one the server does not start, and says so. Nothing in the database changes.
+- `docs/names.md`: the names that 1.0 freezes.
+
 ## 0.8.0
 
 - **`npx @wcstack/app-server new tasks`** makes a new app: the four files of the README, its package.json and .gitignore. `--like todo|cart|notes|board` begins with one of the examples. A directory with something in it is left as it is.

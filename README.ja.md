@@ -305,7 +305,7 @@ wcs-app-server sql [dir]     表にまだ要るSQLを表示する
 wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 ```
 
-**表はあなたのものです。** `start` は、表が `server.html` のとおりでなければ止まり、そうするためのSQLを示します。自分で実行するか、マイグレーションに入れてください(PostgreSQLでも、`start` に表を作る権限は要りません)。列の型、キー、行は、どちらのコマンドも変えません。足りない索引と、表を作ったときに無かった制約は、知らせるだけです。(`<wcs-server-session path>` は自分専用のファイルに値を置き、その一つの表は自分で作ります。`url-env` のときは、ほかと同じくあなたの表です。)
+**表はあなたのものです。** `start` は、表が `server.html` のとおりでなければ止まり、そうするためのSQLを示します。自分で実行するか、マイグレーションに入れてください(PostgreSQLでも、`start` に表を作る権限は要りません)。列の型、キー、行は、どちらのコマンドも変えません。足りない索引と、表を作ったときに無かった制約は、知らせるだけです。(`<wcs-server-session path>` は自分専用のファイルに値を置き、その一つの表は自分で作ります。`database-env` のときは、ほかと同じくあなたの表です。)
 
 | 環境変数 | 意味 |
 |---|---|
@@ -324,10 +324,10 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 |---|---|---|
 | `<wcs-server-access>` | なし | `src`(access.js)、`sign-in`(知らない人を送る先)、`unsaved`(失われてよい共有パス)、`instances="one"`([何台ものサーバーで動かす](#何台ものサーバーで動かす))、`rate` と `user-rate`([ページが書ける速さ](#ページが書ける速さ)) |
 | `<wcs-server-sqlite>` | `rows` | `path` `table` `columns` `key`(`id`) `index`、`room-column` か `shared`、`poll` |
-| `<wcs-server-postgres>` | `rows` | `url-env` `table` `columns` `key`(`id`) `index`、`room-column` か `shared` |
-| `<wcs-server-session>` | `value` | `path` `poll` か、`url-env` `table`。`days`(30) `max` |
+| `<wcs-server-postgres>` | `rows` | `database-env` `table` `columns` `key`(`id`) `index`、`room-column` か `shared` |
+| `<wcs-server-session>` | `value` | `path` `poll` か、`database-env` `table`。`days`(30) `max` |
 | `<wcs-server-file>` | `value` | `path` `type`(`json` / `text`) `readonly` `max` `poll` |
-| `<wcs-server-uploads>` | `files` | `path` `poll` か、`bucket-env` `url-env` `table`。`url` `accept` `max` `max-files` `max-total` |
+| `<wcs-server-uploads>` | `files` | `path` `poll` か、`bucket-env` `database-env` `table`。`url` `accept` `max` `max-files` `max-total` |
 | `<wcs-server-directory>` | `files` | `path` `url` `accept` `max-files` `poll` |
 | `<wcs-server-env>` | `value` | `name` `type`(`text` / `number` / `flag`) `default` `public` |
 | `<wcs-server-schedule>` | `eventToken.fired` | `every`(ミリ秒)か `at`(`03:00`、サーバーの時刻) |
@@ -356,7 +356,7 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 
 ### `<wcs-server-postgres>`
 
-同じことを、PostgreSQLでします。`url-env` は、住所(`postgres://user:password@host:5432/name?sslmode=verify-full`)の入った環境変数の名前です。住所そのものは `server.html` に書きません。
+同じことを、PostgreSQLでします。`database-env` は、住所(`postgres://user:password@host:5432/name?sslmode=verify-full`)の入った環境変数の名前です。住所そのものは `server.html` に書きません。
 
 - 列の型は `text`、`integer`(64ビット)、`real`、`boolean` です。すでにある表なら、`varchar`、`smallint`、`real` の列でもかまいません。
 - 表には、`key` と部屋の列だけのキーが要ります。主キーか、nullにならない列の一意索引です。
@@ -375,11 +375,11 @@ CREATE TRIGGER wcs_tell AFTER INSERT OR UPDATE OR DELETE ON orders FOR EACH STAT
 
 ### 何台ものサーバーで動かす
 
-`server.html` に `url-env` があれば、同じアプリをロードバランサーの後ろの何台のサーバーでも動かせます。一台が保存したものは、ほかのサーバーにつながっているページにもすぐ届きます。[`examples/cart`](examples/cart) なら、二つのタグをこう変えます。
+`server.html` に `database-env` があれば、同じアプリをロードバランサーの後ろの何台のサーバーでも動かせます。一台が保存したものは、ほかのサーバーにつながっているページにもすぐ届きます。[`examples/cart`](examples/cart) なら、二つのタグをこう変えます。
 
 ```html
-<wcs-server-session url-env="DATABASE_URL" table="cart_session" data-wcs="value: cart"></wcs-server-session>
-<wcs-server-postgres url-env="DATABASE_URL" table="orders" room-column="buyer"
+<wcs-server-session database-env="DATABASE_URL" table="cart_session" data-wcs="value: cart"></wcs-server-session>
+<wcs-server-postgres database-env="DATABASE_URL" table="orders" room-column="buyer"
   data-wcs="rows: orders"></wcs-server-postgres>
 ```
 
@@ -408,7 +408,7 @@ CREATE TRIGGER wcs_tell AFTER INSERT OR UPDATE OR DELETE ON orders FOR EACH STAT
 何台ものサーバーで動かすアプリでは、一覧をPostgreSQLに、中身をクラウドのストレージに置きます。ページ、`state.js`、`access.js` は変わりません。
 
 ```html
-<wcs-server-uploads bucket-env="FILES_BUCKET" url-env="DATABASE_URL" table="file" url="/files" accept=".png,.pdf" data-wcs="files: files"></wcs-server-uploads>
+<wcs-server-uploads bucket-env="FILES_BUCKET" database-env="DATABASE_URL" table="file" url="/files" accept=".png,.pdf" data-wcs="files: files"></wcs-server-uploads>
 ```
 
 | ストレージ | `FILES_BUCKET` の値 | 頼むときの身分 |
@@ -611,7 +611,7 @@ npx wrangler deploy                  # 先に、サイトの住所を wrangler.j
 |---|---|
 | `<wcs-server-sqlite>`、`<wcs-server-session path>` | 部屋のデータベースに置く。部屋はアプリが動いている間にできるので、足りない表と列は自動で作る。すでにあるものは変えない。`shared` は使えない |
 | `<wcs-server-file>` | 部屋のデータベースの行になる。`readonly` のファイルは、プログラムと一緒に送る |
-| `<wcs-server-uploads>` | `bucket-env` はR2のバインディングの名前。`url-env` と `table` は書かない。ファイル一つは12MBまで |
+| `<wcs-server-uploads>` | `bucket-env` はR2のバインディングの名前。`database-env` と `table` は書かない。ファイル一つは12MBまで |
 | `<wcs-server-schedule>` | `at` はUTC。休止している部屋も起こす。足した時計や変えた時計は、その部屋に次に人が来たときから動く |
 | `<wcs-server-env>`、`<wcs-server-webhook>` | ほかと同じ |
 | `<wcs-server-postgres>`、`<wcs-server-directory>` | 使えない |

@@ -51,7 +51,7 @@ const worlds: [string, boolean, () => Promise<World>][] = [
   }],
   ["PostgreSQL", !URL_, async () => {
     await begin();
-    const it = await start(files(app("postgres", 'url-env="TEST_DB"')));
+    const it = await start(files(app("postgres", 'database-env="TEST_DB"')));
     await q("CREATE TABLE log (id text)");
     await q("CREATE FUNCTION log_it() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log VALUES (new.id); RETURN new; END $$");
     await q("CREATE TRIGGER log_it AFTER INSERT ON zones_t FOR EACH ROW EXECUTE FUNCTION log_it()");
