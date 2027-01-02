@@ -17,6 +17,8 @@ import { ofRoom, type RoomDatabases } from "../components/room.js";
 export interface Program {
   server: string;
   index: string;
+  /** ... or those of pages/ and rooms/. */
+  site?: { app: string; rooms: [kind: string, html: string][]; pages: [at: string, html: string][]; missing?: string };
   /** Path → default export. */
   modules: Record<string, unknown>;
   /** The files that server.html only reads: path → text. */
@@ -44,7 +46,7 @@ function tell(code: number): Response {
   return new Response(null, { status: 101, webSocket: page } as ResponseInit);
 }
 
-export function onCloudflare({ server, index, modules, texts, files }: Program): { worker: { fetch(req: Request): Promise<Response> }; Room: typeof DurableObject } {
+export function onCloudflare({ server, index, site, modules, texts, files }: Program): { worker: { fetch(req: Request): Promise<Response> }; Room: typeof DurableObject } {
   const known = new Set(files);
   function open(room: string | null, on: Pick<Platform, "sqlite" | "away" | "only" | "clock" | "command">): Promise<App> {
     const { ORIGINS } = process.env;
@@ -52,6 +54,7 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
     const options: AppOptions = {
       server,
       index,
+      ...(site ? { site: { ...site, rooms: new Map(site.rooms), pages: new Map(site.pages) } } : {}),
       load: async (path) => modules[path],
       dir: "/",
       data: "/data",
@@ -65,7 +68,7 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
         ...on,
         components,
         links: () => ({ of: (_env, no) => no("there is no PostgreSQL here"), end: async () => {} }),
-        cloud: { room, texts: new Map(Object.entries(texts)), binding: (name) => env[name] },
+        cloud: { name: room, room: room?.split(".")[+!!site] || null, texts: new Map(Object.entries(texts)), binding: (name) => env[name] },
       },
     };
     return createApp(options);
@@ -310,7 +313,8 @@ export function onCloudflare({ server, index, modules, texts, files }: Program):
     }
     /** Somebody who only looked leaves nothing, not even an empty table. */
     private async clear(): Promise<void> {
-      if (this.name === ONE || this.app || this.busy || this.ctx.getWebSockets().some((ws: any) => ws.readyState === 1) || !this.databases.bare()) return;
+      // (the only one of its kind)
+      if (this.name === ONE || this.name.endsWith(".") || this.app || this.busy || this.ctx.getWebSockets().some((ws: any) => ws.readyState === 1) || !this.databases.bare()) return;
       this.next = undefined;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();

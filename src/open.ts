@@ -1,5 +1,5 @@
 /** An app in a directory, with what the environment says of it. */
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type AppOptions, sqlOf } from "./app.js";
@@ -7,7 +7,8 @@ import { disk } from "./components/disk.js";
 import { components } from "./components/index.js";
 import { Links } from "./components/links.js";
 import { filesOf, markOf } from "./files.js";
-import { readMarkup } from "./markup.js";
+import { readMarkup, type Tags } from "./markup.js";
+import { ROOM } from "./place.js";
 
 /** Where it listens: this machine only, unless HOST says so (0.0.0.0 in a container). */
 export const PORT = +(process.env.PORT ?? 3000);
@@ -29,15 +30,16 @@ export function plainOf(origins: readonly string[]): string | null {
     ? `ORIGINS: ${plain.join(", ")}: over plain HTTP whoever is in between can read and change all that is sent, who is signed in too, and a browser keeps some of what it can do from the page (the clipboard, the camera, …). Use https outside a network you trust`
     : null;
 }
-/** (nothing else of the app's directory is sent) */
-export function sentOf(dir: string, state: string, client = clientOf(false)): Map<string, string> {
-  const file = join(dir, state),
-    more = /^\s*(?:import\b\s*["'{*\w]|export\b[^"'`;]*\bfrom\s*["'])[^\n]*/m.exec(readFileSync(file, "utf8"));
-  if (more) throw new Error(`${state}: a page cannot have what it imports, it is one file: ${more[0].trim()}`);
-  return new Map([
-    ["/wcs-client.js", client],
-    [decodeURIComponent(new URL(state, "http://localhost/").pathname), file],
-  ]);
+/** (nothing else of the app's directory is sent) `states`: the state files, in `dir`, and the one address each has. */
+export function sentOf(dir: string, states: readonly string[], client = clientOf(false)): Map<string, string> {
+  const all = new Map([["/wcs-client.js", client]]);
+  for (const state of states) {
+    const file = join(dir, state),
+      more = /^\s*(?:import\b\s*["'{*\w]|export\b[^"'`;]*\bfrom\s*["'])[^\n]*/m.exec(readFileSync(file, "utf8"));
+    if (more) throw new Error(`${state}: a page cannot have what it imports, it is one file: ${more[0].trim()}`);
+    all.set(decodeURIComponent(new URL(state, "http://localhost/").pathname), file);
+  }
+  return all;
 }
 /** The page's script: for who writes the app there is more in it. */
 const clientOf = (develop: boolean): string => fileURLToPath(new URL(develop ? "./client-dev.js" : "./client.js", import.meta.url));
@@ -45,20 +47,44 @@ const clientOf = (develop: boolean): string => fileURLToPath(new URL(develop ? "
 export function marked(index: string, client: string): string {
   return existsSync(client) ? index.replace(/(\s(?:src|href)=(["']))\/wcs-client\.js(?=\2)/g, `$1/wcs-client.js?v=${markOf(readFileSync(client))}`) : index;
 }
+/** The files of an app that the server reads: its page and server.html, or pages/ and rooms/. Gives its state files, too. */
+export function textsOf(dir: string, tags: Tags, html: (text: string) => string): Pick<AppOptions, "server" | "index" | "site"> & { states: string[] } {
+  const text = (...name: string[]): string => readFileSync(join(dir, ...name), "utf8"),
+    has = (...name: string[]): boolean => existsSync(join(dir, ...name));
+  if (!has("pages")) {
+    const server = text("server.html");
+    return { server, index: html(text("index.html")), states: [readMarkup(server, tags).state] };
+  }
+  for (const name of ["server.html", "index.html"]) if (has(name)) throw new Error(`${name} and pages/: an app is one page and one state, or has both in pages/ and rooms/`);
+  if (!has("app.js")) throw new Error("app.js is missing: an app with pages/ says there who a request is from");
+  const inDir = (at: string): string[] => readdirSync(join(dir, at), { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort(),
+    rooms = new Map<string, string>(),
+    pages = new Map<string, string>(),
+    states: string[] = [];
+  for (const kind of has("rooms") ? inDir("rooms") : []) {
+    if (!ROOM.test(kind)) throw new Error(`rooms/${kind}/: a name of letters, digits, - and _`);
+    if (!has("rooms", kind, "server.html")) throw new Error(`rooms/${kind}/: there is no server.html`);
+    rooms.set(kind, text("rooms", kind, "server.html"));
+    states.push(`rooms/${kind}/${readMarkup(rooms.get(kind)!, tags, `rooms/${kind}/server.html`).state.replace(/^\.\//, "")}`);
+  }
+  const walk = (at: string): void => {
+    if (has("pages", at, "index.html")) pages.set(at, html(text("pages", at, "index.html")));
+    for (const d of inDir(join("pages", at))) walk(at ? `${at}/${d}` : d);
+  };
+  walk("");
+  if (!pages.size) throw new Error("pages/: there is no index.html in it");
+  return { server: "", index: "", states, site: { app: "app.js", rooms, pages, ...(has("pages", "404.html") ? { missing: html(text("pages", "404.html")) } : {}) } };
+}
 export function optionsOf(dir: string, develop: boolean, client = clientOf(develop)): AppOptions {
   dir = realpathSync(resolve(dir));
-  const text = (name: string): string => readFileSync(join(dir, name), "utf8"),
-    server = text("server.html"),
-    { state } = readMarkup(server, components),
-    only = sentOf(dir, state, client);
+  const { states, ...texts } = textsOf(dir, components, (html) => (develop ? html : marked(html, client)));
   return {
-    server,
-    index: develop ? text("index.html") : marked(text("index.html"), client),
+    ...texts,
     load: async (path) => (await import(pathToFileURL(join(dir, path)).href)).default,
     dir,
     data: join(dir, "data"),
     origins: originsOf(process.env.ORIGINS, HOST, PORT),
-    file: filesOf(join(dir, "public"), only, develop),
+    file: filesOf(join(dir, "public"), sentOf(dir, states, client), develop),
     develop,
     on: { components, sqlite: disk, links: () => new Links() },
     recheck: +(process.env.RECHECK ?? 5000),

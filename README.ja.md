@@ -102,6 +102,55 @@ npx wcs-app-server dev       # http://localhost:3000/
 
 二つのウィンドウで開くと、片方で足したものがもう片方にも出ます。作業は `data/tasks.db` に入っています。
 
+## ページと部屋を増やす
+
+4つのファイルは、1ページと一つの状態です。もっと要るアプリでは、ページを `pages/` のフォルダーに、部屋の種類を `rooms/` のフォルダーに、一つずつ置きます。
+
+```
+app.js                       だれからのリクエストか、どこでサインインするか、アプリ自身の住所
+rooms/board/                 state.js  server.html  access.js
+rooms/me/                    同じ3つ
+pages/index.html             /
+pages/boards/[board]/        index.html: /boards/red、/boards/blue、…
+pages/404.html               無い住所に返すページ(無くてもよい)
+public/                      これまでと同じ
+```
+
+どの部屋を映すかは、ページの `<wcs-state>` に書きます。
+
+```html
+<!-- pages/boards/[board]/index.html -->
+<wcs-state src="/rooms/board/state.js" room="{board}" enable-ssr></wcs-state>
+```
+
+```js
+// app.js
+export default {
+  authenticate: async (req) => ({ user: { id: "ann" } }),      // すべての部屋とページに効く
+  signIn: "/sign-in.html",
+  routes: { "/sign-in": async (req, app) => new Response("…") },
+};
+```
+
+```js
+// rooms/board/access.js: 下で説明する access.js から、routes を除いたもの。authenticate は app.js のものを使う
+export default {
+  room: (user, params) => (mayEnter(user, params.get("room")) ? params.get("room") : null),
+  shape: (t) => ({ … }),
+  write: { … },
+};
+```
+
+- **部屋は、種類と名前の組ごとに一つです。** `/boards/red` と `/boards/red/print` は同じ部屋を映し、片方で変えたものは、もう片方にも出ます。
+- **部屋に入れるかどうかは、その部屋の `access.js` だけが決めます。** ページ(403)にも、接続にも効きます。`params` に入るのは、ページや接続が求めた `room` だけです。ページの住所の `?` より後ろは入りません。状態からは `sync.search` で読めます。
+- 1ページが入れる部屋は一つまでです。部屋の無いページは、だれにでもそのまま送ります。`mode: "single"` と `room: false` の種類には、`room=` を書きません。`mode: "single"` は利用者ごとの部屋になります(その access.js に `authenticate: false` と書けば、ブラウザーごと)。
+- `[board]` は住所の一区切りで、部屋の名前です(英数字と `-`、`_`。64文字まで)。ほかのものは404になります。名前を書いたフォルダーは `[…]` より先に選ばれるので、`pages/boards/new/` があると、`new` という部屋には行けません。
+- 部屋のタグが返すものの住所は、部屋の住所の下になります。`url="/files"` なら `/rooms/board/red/files` です。手前の部分(`/rooms/board/red`)は状態の `sync.user.at` にあるので、state.js には `` `${this.sync.user.at}/files` `` と書きます。webhookの `url` は、書いたとおりの住所です。
+- `rooms/…/server.html` の `src` は、そのファイルから見た場所です。`path` は、アプリのフォルダーから見た場所です。
+- 始まるときに、すべてを調べます。どのページも一度組み立て、無い部屋、だれも読まない `[name]`、同じ住所の二つのページがあれば始まりません。二つの種類の部屋が、同じファイルや同じ表に置くときも始まりません。
+
+[`examples/board`](examples/board) が、この形のアプリです。
+
 ## 例
 
 ```bash
@@ -111,7 +160,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ```
 
 - [`examples/todo`](examples/todo): 全員で一つの一覧。夜に片付ける時計と、作業を足すwebhook。環境変数 `TODO_HOOK_TOKEN`(送り手が知っている合言葉)が要る。
-- [`examples/board`](examples/board): サインイン、メンバーと役割のある二つの掲示板、文章ファイルに置くお知らせ、ファイルの共有。
+- [`examples/board`](examples/board): 2ページのアプリ。署名したクッキーでのサインイン、メンバーと役割のある二つの掲示板、本人だけに見える覚え書き、文章ファイルに置くお知らせ、ファイルの共有。環境変数 `SESSION_SECRET`(32文字以上)が要る。
 - [`examples/cart`](examples/cart): サインインなし。ブラウザーごとに自分のカートがあり、注文は表に入る。環境変数は要らないが、`COUPON=…` でクーポンが使えるようになる。
 
 ## コマンド
@@ -140,7 +189,7 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 
 | タグ | つなぐもの | 属性 |
 |---|---|---|
-| `<wcs-server-access>` | なし | `src`(access.js)、`sign-in`(知らない人を送る先)、`unsaved`(失われてよい共有パス)、`instances="one"`([何台ものサーバーで動かす](#何台ものサーバーで動かす)) |
+| `<wcs-server-access>` | なし | `src`(access.js)、`sign-in`(知らない人を送る先)、`unsaved`(失われてよい共有パス)、`instances="one"`([何台ものサーバーで動かす](#何台ものサーバーで動かす))、`rate` と `user-rate`([ページが書ける速さ](#ページが書ける速さ)) |
 | `<wcs-server-sqlite>` | `rows` | `path` `table` `columns` `key`(`id`) `index`、`room-column` か `shared`、`poll` |
 | `<wcs-server-postgres>` | `rows` | `url-env` `table` `columns` `key`(`id`) `index`、`room-column` か `shared` |
 | `<wcs-server-session>` | `value` | `path` `poll` か、`url-env` `table`。`days`(30) `max` |
@@ -154,6 +203,14 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 `path` はアプリのフォルダーの中の場所、`url` はサイトの住所です。書き込むのは `data/` の中だけです。
 
 **共有するパスには、保存する場所があるか、無いと書いてあるかのどちらかです。** `$remote.paths` にあって、どのタグも保存せず、`unsaved` にも無いパスがあると、始まりません。最後のページが閉じたときに、その値が消えてしまうからです。
+
+### ページが書ける速さ
+
+部屋の変更は一つずつ順に行うので、休みなく書き続けるページがあると、ほかの人が待たされます。そこで、接続一つにつき毎秒50通(`rate`)、利用者一人につき全部の接続を合わせて毎秒200通(`user-rate`)までにしています。一度に送れるのは4秒分です。長いものは、16KBごとに一通と数えます。速すぎるものは断らず、順番を待たせます。その間も、ほかの人は先へ進みます。2,000通か8MBを超えて待たせている人は接続を切り、つなぎ直してもらいます。
+
+- `<wcs-server-access rate="20" user-rate="none">`: 数を変える、または限らない。
+- `authenticate: () => ({ user: { id: "guest" } })` なら、全員が一人の利用者です。順番は代わる代わる回りますが、毎秒200通を全員で分けることになります。`user-rate` を変えるか、一人ひとりに別の id を付けてください。
+- 数えるのはサーバーごと、部屋の種類ごとで、Cloudflareでは部屋ごとです。ファイルの送信、`routes`、エージェントの頼み(`/mcp`)、ページを描くことは数えません。それらはプロキシで制限してください。
 
 ### `<wcs-server-sqlite>`
 
@@ -194,7 +251,7 @@ CREATE TRIGGER wcs_tell AFTER INSERT OR UPDATE OR DELETE ON orders FOR EACH STAT
 ```
 
 - 一台だけが持つことになるものがあると、始まりません。`data/` の中のもの、`unsaved` のパス、`<wcs-server-schedule>` です。値はデータベースに置き、時計は外の一つ(クラウドのスケジューラーなど)から `<wcs-server-webhook>` を呼んでください。サーバーがいつも一台だけなら、`<wcs-server-access instances="one">` と書けば、どれもPostgreSQLと一緒に使えます。
-- `access.js` が自分で持っているものは、この検査では見つかりません。`examples/board` のようにサインインを `Map` に置いているなら、データベースか署名したクッキーに移してください。
+- `access.js` が自分で持っているものは、この検査では見つかりません。サインインを `Map` に置いているなら、データベースか、`examples/board` のような署名したクッキーに移してください。
 - サーバーどうしは `LISTEN` と `NOTIFY` で知らせ合います。PgBouncerなどの接続プールではなく、データベース自身の住所を書いてください。
 - データベースにつながらなくなっても、サーバーは動き続けます。その間の変更は断り(`not saved: unavailable`)、つながったら、聞き逃した分を読み直します。
 
@@ -312,12 +369,13 @@ access.js に `mcp` を書くと、アプリは `/mcp` で [MCP](https://modelco
 - 名前を挙げていないものは、エージェントには見えません。エージェントがアプリについて知るのは、`about` と、それぞれの名前に添えた言葉だけです。項目の意味や単位も書いてください。
 - `effect` は、`"reads"` なら何も変えない、`"destroys"` なら元に戻せないものを消す、という意味です。エージェントはこれを見て、先に持ち主に尋ねるかを決めます。目安であり、何かを防ぐものではありません。防ぐのは `allow` です。
 - `read` が渡すのは、共有パスの全体です。状態が計算するもの(getter)や、表(`$remote.windows`)の行は、`returns` と `effect: "reads"` を書いたコマンドで返してください。
-- 部屋のあるアプリでは、住所で部屋を選びます(`/mcp?board=red`)。`mode: "single"` では `authenticate` が要ります。エージェントはクッキーを持たないからです。
+- 部屋のあるアプリでは、住所で部屋を選びます(`/mcp?board=red`)。`rooms/` のあるアプリでは、種類と名前を書きます(`/mcp?kind=board&room=red`)。`mcp` は、エージェントに使わせる種類ごとに、その access.js に書きます。`mode: "single"` では `authenticate` が要ります。エージェントはクッキーを持たないからです。
 - 話せるのは、2026-07-28 の版と、2025-03-26 から 2025-11-25 までの版です。あるのはツールだけです。
 
 ```bash
+export SESSION_SECRET=$(openssl rand -hex 32)
 AGENT_TOKENS='{"k-123":"ann"}' node dist/cli.js dev examples/board
-claude mcp add --transport http board http://localhost:3000/mcp --header "Authorization: Bearer k-123"
+claude mcp add --transport http board "http://localhost:3000/mcp?kind=board&room=red" --header "Authorization: Bearer k-123"
 ```
 
 **エージェントは、ほかの人が書いたものも読みます。** 「全部消して」と書かれたカードは、人にはただの文ですが、エージェントには命令に見えるかもしれません。そういう文にさせてもよいことだけを、許してください。**OAuthでのサインインは、まだありません。** MCPサーバーにつなぐサービスには、それを求めるものが多くあります。いま使えるのは、自分でヘッダーを付けられるエージェントです。
@@ -388,7 +446,7 @@ cd worker && npx wrangler dev        # http://localhost:8787/ すべてこのマ
 npx wrangler deploy                  # 先に、サイトの住所を wrangler.jsonc の ORIGINS に書く
 ```
 
-部屋の一つひとつが、自分のSQLiteを持つ[Durable Object](https://developers.cloudflare.com/durable-objects/)になります。部屋のないアプリでは、それが一つだけです。手前のWorkerは、だれなのかと、どの部屋に入れるのかを確かめ、リクエストをそのまま渡します。部屋は自分でもう一度確かめ、だれが来たかについて、ほかの言うことを信じません。
+どの種類の部屋も、一つひとつが、自分のSQLiteを持つ[Durable Object](https://developers.cloudflare.com/durable-objects/)になります。部屋のないアプリでは、それが一つだけです。手前のWorkerは、だれなのかと、どの部屋に入れるのかを確かめ、リクエストをそのまま渡します。部屋は自分でもう一度確かめ、だれが来たかについて、ほかの言うことを信じません。
 
 `worker/index.js` と `worker/public/` は、毎回作り直します。`wrangler.jsonc` と `.dev.vars` は最初に一度だけ作り、あとはあなたのものです。秘密の値は `wrangler secret put` で入れます。`RECHECK` もここの変数です。
 
@@ -403,15 +461,14 @@ npx wrangler deploy                  # 先に、サイトの住所を wrangler.j
 | `<wcs-server-env>`、`<wcs-server-webhook>` | ほかと同じ |
 | `<wcs-server-postgres>`、`<wcs-server-directory>` | 使えない |
 
-- **サインインしている人を、`access.js` の変数に覚えておくことはできません。** Workerと部屋は、メモリーを共有しないからです。署名したクッキーを使うか、ほかのサービスに尋ねてください(`examples/board` はメモリーに覚えているので、直す必要があります)。`mode: "single"` は、そのままで動きます。
+- **サインインしている人を、`access.js` の変数に覚えておくことはできません。** Workerと部屋は、メモリーを共有しないからです。署名したクッキーを使うか、ほかのサービスに尋ねてください(`examples/board` がそのクッキーの例です)。署名したクッキーは、サインアウトした後も期限までは有効です。すぐに終わらせたいなら、全部が尋ねる場所が要ります。`mode: "single"` は、そのままで動きます。
 - `routes` はWorkerで動きます。そこから `app.recheck()` を呼んでも、部屋には届きません。サインアウトした人の接続は、`RECHECK` の間隔のうちに切れます。
 - `wrangler dev`(Cloudflareの実行環境を手元で動かすもの)で確かめました。実際のCloudflareには、まだ置いていません。
 
 ## しないこと
 
-- **ページは一枚だけです。** サーバーが描くのは、`/` の `index.html` だけです。`/items/3` は404になり、`/wcs-client.js` にルーターは入っていません。`?` より後ろは、ページにも、`room` にも、サーバーが描くときにも届きます(`/?board=home`)。ほかのページは、`public/` のファイルか、自分で書く `routes` にします。
+- **1ページに、いくつもの部屋は置けません。** 部屋の状態のそばに、ページだけの状態を置くこともできません([予定](https://github.com/wcstack/app-server/blob/main/docs/roadmap.ja.md))。`<head>` の中のバインドと、共通のレイアウトも、まだありません。4つのファイルのアプリのページは `/` の一枚で、`?` より後ろは、ページにも、`room` にも、サーバーが描くときにも届きます(`/?board=home`)。
 - **ページ、`state.js`、`public/` のファイルは圧縮しません。** 圧縮するプロキシかCDNを前に置いてください。`/wcs-client.js` は圧縮して届けます(Brotliで56KB、gzipで64KB。そのままなら180KB)。`index.html` が頼む住所には `start` が中身の印(`?v=…`)を付けるので、ブラウザーは版が変わるまで尋ね直しません。Cloudflare Workersでは印は付かず、圧縮は手前のCloudflareがします。
-- **書き込みの頻度を制限しません。** [`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync#what-it-does-not-do) はそれをまわりのサーバーに任せていますが、このサーバーにも制限はありません。部屋の変更は一つずつ順に行うので、休みなく書き続ける接続が一つあると、同じ部屋のほかの人は待たされます。`authenticate: () => ({ user: { id: "guest" } })` なら、だれにでもできます。プロキシで制限できるのは新しい接続の数で、つながったあとの書き込みではありません。
 - **`mode: "single"` のメモリーを制限しません。** 何かを変えた訪問者は、それぞれ自分の状態をメモリーに持ちます。`examples/cart` では一人あたり約100KBで、いなくなってから30分残ります。同時に1万人分までなので、最大で約1GBを見込んでください。どちらの数も、まだ設定では変えられません。
 - 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。
 - PostgreSQLとバケットは、一台のマシンの上で試しただけです。バケットは、三つのストレージと同じに話すプログラムで確かめました。クラウドではまだ試していません。

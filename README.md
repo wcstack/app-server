@@ -102,6 +102,55 @@ npx wcs-app-server dev       # http://localhost:3000/
 
 Open it in two windows: what one adds, the other shows. The tasks are in `data/tasks.db`.
 
+## More pages, more rooms
+
+The four files are one page and one state. An app that has more of them puts each page into a directory of `pages/`, and each kind of room into a directory of `rooms/`:
+
+```
+app.js                       who a request is from, where to sign in, the app's own addresses
+rooms/board/                 state.js  server.html  access.js
+rooms/me/                    the same
+pages/index.html             /
+pages/boards/[board]/        index.html: /boards/red, /boards/blue, …
+pages/404.html               for what is not there (may be left out)
+public/                      as before
+```
+
+A page says in its `<wcs-state>` which room it shows:
+
+```html
+<!-- pages/boards/[board]/index.html -->
+<wcs-state src="/rooms/board/state.js" room="{board}" enable-ssr></wcs-state>
+```
+
+```js
+// app.js
+export default {
+  authenticate: async (req) => ({ user: { id: "ann" } }),      // for all rooms and pages
+  signIn: "/sign-in.html",
+  routes: { "/sign-in": async (req, app) => new Response("…") },
+};
+```
+
+```js
+// rooms/board/access.js: as the access.js above, without routes. `authenticate` is app.js's
+export default {
+  room: (user, params) => (mayEnter(user, params.get("room")) ? params.get("room") : null),
+  shape: (t) => ({ … }),
+  write: { … },
+};
+```
+
+- **One room for each kind and name.** `/boards/red` and `/boards/red/print` show the same room, and what one of them changes the other shows.
+- **Only the room's own `access.js` decides who enters it**, for the page (403) and for the connection. `params` has the `room` that the page, or whoever connects, asks for, and nothing else: what is after the `?` of the page does not reach it. The state has it in `sync.search`.
+- A page is in one room at most. One that has none is sent as it is, to anybody. A kind with `mode: "single"` or `room: false` needs no `room=`; with `mode: "single"` each user has their own (`authenticate: false` in its access.js: each browser).
+- `[board]` is one part of the address and a room's name (letters, digits, `-`, `_`; 64 at most). Anything else there is 404. A directory with a name of its own comes before `[…]`: with `pages/boards/new/` there is no way to the room `new`.
+- What a tag of a room serves is at the room's address: with `url="/files"` it is `/rooms/board/red/files`. `sync.user.at` in the state is the part before it (`/rooms/board/red`), so state.js writes `` `${this.sync.user.at}/files` ``. The `url` of a webhook stays as it is written.
+- In `rooms/…/server.html`, `src` is beside it, and `path` in the app's directory.
+- Everything is looked at when the server starts: each page is compiled, and a room that is not there, a `[name]` nobody reads, two pages at one address stop it. So do two kinds of room that keep something in the same file or table.
+
+[`examples/board`](examples/board) is such an app.
+
 ## Examples
 
 ```bash
@@ -111,7 +160,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ```
 
 - [`examples/todo`](examples/todo): one list for everybody, a clock that tidies up at night, a webhook that adds a task. Needs `TODO_HOOK_TOKEN`, the word the sender has to know.
-- [`examples/board`](examples/board): sign-in, two boards with members and roles, a notice in a text file, files to share.
+- [`examples/board`](examples/board): two pages, sign-in with a signed cookie, two boards with members and roles, a memo for each user alone, a notice in a text file, files to share. Needs `SESSION_SECRET`, 32 characters or more.
 - [`examples/cart`](examples/cart): no sign-in; each browser has its own cart. Orders go into a table. Needs no variable, but `COUPON=…` turns the coupon on.
 
 ## Commands
@@ -140,7 +189,7 @@ Each one has `data-wcs`, without filters. A tag, an attribute or a path it does 
 
 | Tag | Bound member | Attributes |
 |---|---|---|
-| `<wcs-server-access>` | none | `src` (access.js), `sign-in` (where somebody unknown is sent), `unsaved` (shared paths that may be lost), `instances="one"` (see [several servers](#several-servers)) |
+| `<wcs-server-access>` | none | `src` (access.js), `sign-in` (where somebody unknown is sent), `unsaved` (shared paths that may be lost), `instances="one"` (see [several servers](#several-servers)), `rate` and `user-rate` (see [how fast a page may write](#how-fast-a-page-may-write)) |
 | `<wcs-server-sqlite>` | `rows` | `path` `table` `columns` `key` (`id`) `index` `room-column` or `shared`, `poll` |
 | `<wcs-server-postgres>` | `rows` | `url-env` `table` `columns` `key` (`id`) `index`, `room-column` or `shared` |
 | `<wcs-server-session>` | `value` | `path` `poll`, or `url-env` `table`; `days` (30) `max` |
@@ -154,6 +203,14 @@ Each one has `data-wcs`, without filters. A tag, an attribute or a path it does 
 `path` is a place in the app's directory, `url` an address of the site. Only what is in `data/` is written to.
 
 **Every shared path has a place, or says that it has none.** A path of `$remote.paths` that no tag keeps, and that `unsaved` does not name, stops the start: its value would be gone when the last page is closed.
+
+### How fast a page may write
+
+The changes of a room are made one after another, so a page that writes without a pause would keep the others waiting. Each connection may say 50 things a second (`rate`) and each user 200 on all their connections (`user-rate`), four seconds' worth of it at once; a long message counts once for each 16 KB. What comes faster is not refused: it waits its turn, and the others go on. Who has more than 2,000 messages or 8 MB waiting is disconnected, and comes again.
+
+- `<wcs-server-access rate="20" user-rate="none">`: other numbers, or no limit.
+- With `authenticate: () => ({ user: { id: "guest" } })` everybody is one user. They take turns, but have the 200 together: give them another `user-rate`, or each an id of their own.
+- Each server counts for itself, each kind of room too, and at Cloudflare each room. Uploads, `routes`, what agents ask for (`/mcp`) and the drawing of pages are not counted: limit them in the proxy.
 
 ### `<wcs-server-sqlite>`
 
@@ -194,7 +251,7 @@ With a `url-env` in `server.html`, any number of servers may run the app behind 
 ```
 
 - What only one server would have stops the start: anything in `data/`, a path in `unsaved`, a `<wcs-server-schedule>`. Keep it in the database, and let one clock outside (a cloud's scheduler) call a `<wcs-server-webhook>`. `<wcs-server-access instances="one">` says that there is only ever one server; then all of these work beside PostgreSQL.
-- What `access.js` keeps itself is not seen by this check. A `Map` of sign-ins, as in `examples/board`, has to be in the database or in a signed cookie.
+- What `access.js` keeps itself is not seen by this check. A `Map` of sign-ins has to be in the database, or in a signed cookie as in `examples/board`.
 - The servers tell each other by `LISTEN` and `NOTIFY`, so the address has to be the database's own, not that of a pooler such as PgBouncer.
 - A server that loses the database goes on. A change is refused meanwhile (`not saved: unavailable`), and what it missed is read once the connection is back.
 
@@ -312,12 +369,13 @@ With `mcp` in access.js the app is an [MCP](https://modelcontextprotocol.io) ser
 - What is not named is not there for an agent. `about` and the words beside each name are all it knows of the app, so say what a field means, and in which unit.
 - `effect`: `"reads"` changes nothing, `"destroys"` takes away what cannot be brought back. Agents decide by it whether to ask their user first. It is a hint, and keeps nobody from anything: that is what `allow` is for.
 - `read` gives shared paths, whole. What the state works out (a getter), or the rows of a table (`$remote.windows`), is for a command with `returns` and `effect: "reads"`.
-- In an app with rooms the address says which: `/mcp?board=red`. With `mode: "single"` it needs an `authenticate`, because an agent has no cookie.
+- In an app with rooms the address says which: `/mcp?board=red`, and with `rooms/` the kind and the name: `/mcp?kind=board&room=red`. There `mcp` is in the access.js of each kind that agents may use. With `mode: "single"` it needs an `authenticate`, because an agent has no cookie.
 - It speaks the revisions 2026-07-28 and 2025-03-26 to 2025-11-25, and has tools only.
 
 ```bash
+export SESSION_SECRET=$(openssl rand -hex 32)
 AGENT_TOKENS='{"k-123":"ann"}' node dist/cli.js dev examples/board
-claude mcp add --transport http board http://localhost:3000/mcp --header "Authorization: Bearer k-123"
+claude mcp add --transport http board "http://localhost:3000/mcp?kind=board&room=red" --header "Authorization: Bearer k-123"
 ```
 
 **An agent reads what others wrote.** A card that says "remove everything" is a text to you, and may be an order to an agent. Let it do no more than you would let such a text do. **There is no sign-in with OAuth yet**, and many services that connect to an MCP server ask for it. An agent that can send a header of its own is served today.
@@ -388,7 +446,7 @@ cd worker && npx wrangler dev        # http://localhost:8787/, all on this machi
 npx wrangler deploy                  # after the site's address is in wrangler.jsonc (ORIGINS)
 ```
 
-Each room becomes a [Durable Object](https://developers.cloudflare.com/durable-objects/) with a SQLite database of its own; an app without rooms is one of them. The Worker in front looks who it is and which room they may enter, and hands the request on as it came. The room looks again itself, and believes nobody who they are.
+Each room, of each kind, becomes a [Durable Object](https://developers.cloudflare.com/durable-objects/) with a SQLite database of its own; an app without rooms is one of them. The Worker in front looks who it is and which room they may enter, and hands the request on as it came. The room looks again itself, and believes nobody who they are.
 
 `worker/index.js` and `worker/public/` are made anew each time. `wrangler.jsonc` and `.dev.vars` are made once and are then yours: a secret goes in with `wrangler secret put`, and `RECHECK` is a variable there, too.
 
@@ -403,15 +461,14 @@ Each room becomes a [Durable Object](https://developers.cloudflare.com/durable-o
 | `<wcs-server-env>`, `<wcs-server-webhook>` | as elsewhere |
 | `<wcs-server-postgres>`, `<wcs-server-directory>` | refused |
 
-- **Who is signed in cannot be kept in a variable of `access.js`**: the Worker and the rooms do not share memory. Use a signed cookie, or ask a service. (`examples/board` keeps it in memory, and needs that change.) `mode: "single"` works as it is.
+- **Who is signed in cannot be kept in a variable of `access.js`**: the Worker and the rooms do not share memory. Use a signed cookie, or ask a service. (`examples/board` has such a cookie.) It is good until its time is over, also after a sign-out: what has to end at once needs a place that all of them ask. `mode: "single"` works as it is.
 - `routes` run in the Worker. `app.recheck()` does not reach the rooms from there: somebody who signs out is let go within `RECHECK`.
 - It has been tried with `wrangler dev`, Cloudflare's own runtime on one machine. It has not been deployed yet.
 
 ## What it does not do
 
-- **One page.** The server draws `index.html` at `/` and nowhere else: `/items/3` is 404, and `/wcs-client.js` has no router. What is after the `?` reaches the page, `room` and the drawing (`/?board=home`). Other pages are files in `public/`, or `routes` of your own.
+- **Several rooms on one page**, or a state of the page's own beside the room's: [planned](https://github.com/wcstack/app-server/blob/main/docs/roadmap.md). Bindings in `<head>` and a common layout are not there yet either. An app of the four files has one page, `/`; what is after the `?` reaches the page, `room` and the drawing (`/?board=home`).
 - **Compress pages, `state.js`, or what is in `public/`.** Put a proxy or a CDN that compresses in front. `/wcs-client.js` is sent compressed (56 KB with Brotli, 64 KB with gzip, 180 KB as it is). In the address that `index.html` asks for it with, `start` puts a mark of its content (`?v=…`), so a browser does not ask again until there is another version. On Cloudflare Workers there is no mark, and Cloudflare in front of it compresses.
-- **Limit how often a page writes.** [`@wcstack/sync`](https://github.com/wcstack/wcstack/tree/main/packages/sync#what-it-does-not-do) leaves that to the server around it, and this server has no such limit either. The changes of a room are done one after another, so one connection that writes without a pause makes the others in that room wait. With `authenticate: () => ({ user: { id: "guest" } })` that can be anybody. A proxy can limit new connections, not what is said on one.
 - **Limit the memory of `mode: "single"`.** Each visitor who has changed something has a state of their own in memory, about 100 KB in `examples/cart`, for 30 minutes after they have left. There may be 10,000 at once, so count on up to 1 GB. No setting changes either number yet.
 - One server for each `data/`. Two may overlap while one replaces the other.
 - PostgreSQL and buckets have been tried on one machine, the buckets with programs that speak like the three storages. No cloud has been tried yet.

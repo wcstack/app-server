@@ -70,6 +70,7 @@ describe("掲示板（サインイン・役割・部屋）", () => {
     return r.headers.get("set-cookie")!.split(";")[0]!;
   };
   it("サインインして、描かれたページと接続が同じ人のものになる。サインアウトで、つながりも切れる", async () => {
+    vi.stubEnv("SESSION_SECRET", "x".repeat(32));
     const dir = copyOf("board"),
       app = await start(dir),
       who = JSON.parse(readFileSync(`${dir}/members.json`, "utf8")),
@@ -81,10 +82,10 @@ describe("掲示板（サインイン・役割・部屋）", () => {
     expect((await get(app, "/sign-in", null, { method: "POST", body: new URLSearchParams({ name: "nobody" }), headers: { origin: ORIGIN } })).status).toBe(403);
     const a = await signIn(app, admin),
       b = await signIn(app, other),
-      drawn = await get(app, `/?board=${board}`, null, { headers: { cookie: a } });
+      drawn = await get(app, `/boards/${board}`, null, { headers: { cookie: a } });
     expect(drawn.text).toContain(admin);
-    const pa = await dial(app, null, `?board=${board}`, { cookie: a }),
-      pb = await dial(app, null, `?board=${board}`, { cookie: b });
+    const pa = await dial(app, null, `?kind=board&room=${board}`, { cookie: a }),
+      pb = await dial(app, null, `?kind=board&room=${board}`, { cookie: b });
     await pa.open();
     await pb.open();
     quiet();
@@ -99,6 +100,35 @@ describe("掲示板（サインイン・役割・部屋）", () => {
     expect(await until(() => pa.code !== null)).toBe(true);
     expect(pb.code).toBe(null);
     expect((await get(app, "/", null, { headers: { cookie: a } })).status).toBe(303);
+  });
+  it("最初のページには自分の掲示板だけが並び、覚え書きは本人だけのもの", async () => {
+    vi.stubEnv("SESSION_SECRET", "x".repeat(32));
+    const app = await start(copyOf("board")),
+      [ann, cho] = [await signIn(app, "ann"), await signIn(app, "cho")],
+      home = async (cookie: string): Promise<string> => (await get(app, "/", null, { headers: { cookie } })).text;
+    expect(await home(ann)).toContain('href="/boards/red"');
+    expect(await home(cho)).toContain('href="/boards/blue"');
+    expect(await home(cho)).not.toContain("red");
+    expect((await get(app, "/boards/red", null, { headers: { cookie: cho } })).status).toBe(403);
+    const p = await dial(app, null, "?kind=me", { cookie: ann });
+    await p.open();
+    await p.set("memo", "buy milk");
+    expect(await home(ann)).toContain("buy milk");
+    expect(await home(cho)).not.toContain("buy milk");
+  });
+  it("署名の違う Cookie と、時の過ぎた Cookie は、だれでもない。秘密が無ければ始まらない", async () => {
+    vi.stubEnv("SESSION_SECRET", "short");
+    expect(await fails(async () => start(copyOf("board")))).toContain("SESSION_SECRET is needed");
+    vi.stubEnv("SESSION_SECRET", "x".repeat(32));
+    const app = await start(copyOf("board")),
+      ann = await signIn(app, "ann"),
+      status = async (cookie: string): Promise<number> => (await get(app, "/", null, { headers: { cookie } })).status;
+    expect(await status(ann)).toBe(200);
+    expect(await status(ann.replace("ann", "cho"))).toBe(303);
+    expect(await status(ann.slice(0, -1))).toBe(303);
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 13 * 3_600_000);
+    expect(await status(ann)).toBe(303);
   });
 });
 

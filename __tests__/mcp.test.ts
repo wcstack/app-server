@@ -4,6 +4,7 @@ import { createStateHub } from "@wcstack/state/hub";
 import type { App } from "../src/app.js";
 import { toolsOf } from "../src/mcp.js";
 import { ACCESS, ALONE, copyOf, dial, endAll, type Files, fails, files, item, ORIGIN, quiet, request, RULES, SQLITE, start, STATE, until } from "./support.js";
+import { APP, SITE } from "./site.js";
 import { Cloud } from "./workers.js";
 
 afterEach(async () => {
@@ -128,6 +129,37 @@ describe("道具", () => {
   });
 });
 
+describe("pages/ と rooms/ のあるアプリ", () => {
+  const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+  const agents = (mcp = MCP): Files => ({ ...SITE, "rooms/board/access.js": with_(SITE["rooms/board/access.js"]!, mcp) });
+  it("住所が、部屋の種類と名前を言う。書いていない種類には、入口が無い", async () => {
+    const a = await start(files(agents()));
+    await use(a, "add", { text: "milk" }, "ann", "?kind=board&room=red");
+    expect(await use(a, "count", {}, "bob", "?kind=board&room=red")).toBe(1);
+    expect(await use(a, "count", {}, "bob", "?kind=board&room=blue")).toBe(0);
+    expect((await use(a, "read", {}, "bob", "?kind=board&room=red")).me).toEqual({ id: "bob", role: "guest", at: "/rooms/board/red" });
+    for (const [query, status] of Object.entries({ "": 404, "?room=red": 404, "?kind=nope&room=red": 404, "?kind=me": 404, "?kind=board&room=closed": 403, "?kind=board": 403 })) expect((await send(a, list, "ann", {}, query)).status, query).toBe(status);
+    expect((await send(a, list, null, {}, "?kind=board&room=red")).status).toBe(401);
+  });
+  it("書き間違いは、どのファイルかを言う。住所は、ページとも分け合わない", async () => {
+    expect(await fails(() => start(files(agents("{}"))))).toMatch(/^rooms\/board\/access\.js: mcp: about says/);
+    expect(await fails(() => start(files({ ...agents(), "pages/mcp/index.html": "<html><body></body></html>" })))).toMatch(/pages\/mcp\/index\.html: something else is at \/mcp/);
+    expect(await fails(() => start(files({ ...agents(), "app.js": APP.replace("routes: {", 'routes: { "/mcp": () => new Response(),') })))).toMatch(/app\.js: "\/mcp" is the address of mcp/);
+    const a = await start(files({ ...SITE, "pages/mcp/index.html": "<html><body>mine</body></html>" }));
+    expect(await (await a.serve(request("/mcp", "ann"))).text()).toContain("mine");
+  });
+  it("Cloudflare では、その種類のその部屋が答える", async () => {
+    vi.stubEnv("ORIGINS", ORIGIN);
+    const more = agents(),
+      c = await Cloud.of(files({ ...more, "rooms/board/server.html": more["rooms/board/server.html"]!.replace('path="./data/{room}/files"', 'bucket-env="FILES"') }), { FILES: { get() {}, put() {} } }),
+      at: Serves = { serve: (req) => c.worker.fetch(req) };
+    expect(await use(at, "add", { text: "milk" }, "ann", "?kind=board&room=red")).toBe("ann0");
+    expect(c.cell("board.red").rows("SELECT id, text FROM card")).toEqual([{ id: "ann0", text: "milk" }]);
+    expect((await send(at, list, "ann", {}, "?kind=board&room=closed")).status).toBe(403);
+    expect(c.cells.size).toBe(1);
+  });
+});
+
 describe("だれが頼んでいるか", () => {
   const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
   it("知らない人は 401 で、鍵の送り方を聞く。ほかのサイトのページは、クッキーがあっても入れない", async () => {
@@ -146,14 +178,15 @@ describe("だれが頼んでいるか", () => {
   });
   it("掲示板: 鍵はその人の代わりになり、エージェントだけを断る規則も書ける", async () => {
     vi.stubEnv("AGENT_TOKENS", '{"k-ann":"ann","k-bob":"bob"}');
+    vi.stubEnv("SESSION_SECRET", "x".repeat(32));
     const a = await start(copyOf("board")),
       as = async (key: string, name: string, args = {}): Promise<any> => {
-        const r = await send(a, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, null, { authorization: `Bearer ${key}` });
+        const r = await send(a, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, null, { authorization: `Bearer ${key}` }, "?kind=board&room=red");
         return r.status === 200 ? (await r.json()).result.content[0].text : r.status;
       };
     expect(await as("k-bob", "addCard", { title: " " })).toBe("A card needs a title");
     const id = JSON.parse(await as("k-bob", "addCard", { title: "from an agent" }));
-    expect(JSON.parse(await as("k-ann", "read", { only: ["cards"] }))).toEqual({ me: { id: "ann", role: "admin" }, cards: [{ id, title: "from an agent", owner: "bob", done: false }] });
+    expect(JSON.parse(await as("k-ann", "read", { only: ["cards"] }))).toEqual({ me: { id: "ann", role: "admin", board: "red", at: "/rooms/board/red" }, cards: [{ id, title: "from an agent", owner: "bob", done: false }] });
     expect(await as("k-ann", "clearDone")).toBe("An agent may not do this: ask a person");
     expect(await as("k-eve", "read")).toBe(401);
     expect(await as("constructor", "read")).toBe(401);

@@ -77,9 +77,9 @@ const tool = (name: string, description: string, properties: Schema, required: s
 const dig = (v: any, path: string): unknown => path.split(".").reduce((x, k) => x?.[k], v);
 
 /** The tools, made at the start: what is misspelt there stops it. */
-export function toolsOf(mcp: McpAccess, access: SyncAccess, state: any): Tool[] {
+export function toolsOf(mcp: McpAccess, access: SyncAccess, state: any, file = "access"): Tool[] {
   const no = (why: string): never => {
-      throw new Error(`access: mcp: ${why}`);
+      throw new Error(`${file}: mcp: ${why}`);
     },
     only = (what: string, v: object, names: string[]): void => {
       for (const k of Object.keys(v)) if (!names.includes(k)) no(`${what}"${k}" is not read here`);
@@ -174,15 +174,16 @@ export interface Ways {
   /** The room is elsewhere. */
   away?(room: string | null, req: Request): Promise<Response>;
 }
-export function mcpOf(mcp: McpAccess, tools: Tool[], { own, visit, use, away }: Ways): (req: Request) => Promise<Response> {
+export function mcpOf(mcp: McpAccess, tools: Tool[], { own, visit, use, away }: Ways): (req: Request, asked?: Request) => Promise<Response> {
   const serverInfo = { name: mcp.name ?? "wcs-app", version: "1" },
     about = { capabilities: { tools: {} }, serverInfo, instructions: mcp.about },
     shown = tools.map(({ run: _, ...x }) => x);
-  return async (req) => {
+  // (`asked`: with the room in its address, as the sync reads it)
+  return async (req, asked = req) => {
     // (a browser says whose page asks, and a program says nothing. The cookie that another site's page brings lets nobody in)
     if (req.headers.has("origin") && !own(req)) return empty(403);
     if (req.method !== "POST") return empty(405, { allow: "POST" });
-    const v = await visit(req);
+    const v = await visit(asked);
     if (v.status !== undefined) return empty(v.status, v.status === 401 ? { "www-authenticate": "Bearer" } : {});
     if (away) return away(v.room, req);
     const body = await bodyOf(req);
@@ -198,9 +199,9 @@ export function mcpOf(mcp: McpAccess, tools: Tool[], { own, visit, use, away }: 
     if (!isObject(m) || m.jsonrpc !== "2.0" || typeof m.method !== "string") return fail(-32600, "not a request", 400);
     if (m.id === undefined) return empty(202);
     const params = isObject(m.params) ? m.params : {},
-      asked = params._meta?.[VERSION],
-      now = asked !== undefined,
-      version = asked ?? req.headers.get("mcp-protocol-version") ?? BEFORE[0];
+      said = params._meta?.[VERSION],
+      now = said !== undefined,
+      version = said ?? req.headers.get("mcp-protocol-version") ?? BEFORE[0];
     if (m.method !== "initialize" && !(now ? version === NOW : BEFORE.includes(version))) return fail(-32022, "protocol version", 400, { supported: [NOW, ...BEFORE], requested: version });
     if (now)
       // (what stands before this server may have decided by them)

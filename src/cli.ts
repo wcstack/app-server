@@ -9,13 +9,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const [, , command = "", at = "."] = process.argv;
-if (!["dev", "start", "sql", "worker"].includes(command) || !existsSync(join(at, "server.html"))) {
+if (!["dev", "start", "sql", "worker"].includes(command) || !["server.html", "pages"].some((n) => existsSync(join(at, n)))) {
   console.error(`wcs-app-server dev [dir]     for writing the app: a table that is missing is made
 wcs-app-server start [dir]   for its users: a table is never changed
 wcs-app-server sql [dir]     prints what the tables still need
 wcs-app-server worker [dir]  writes [dir]/worker, the app as a program for Cloudflare Workers
 
-[dir] has server.html, index.html, and the files they name.${command ? `\n\n"${command}" "${at}": ${existsSync(join(at, "server.html")) ? "no such command" : "there is no server.html"}` : ""}`);
+[dir] has server.html, index.html, and the files they name; or app.js, pages/ and rooms/.${command ? `\n\n"${command}" "${at}": ${["dev", "start", "sql", "worker"].includes(command) ? "there is no server.html, nor pages/" : "no such command"}` : ""}`);
   process.exit(2);
 }
 if (command === "worker") {

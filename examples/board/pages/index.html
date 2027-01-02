@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Your boards</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+  <wcs-state src="/rooms/me/state.js" enable-ssr></wcs-state>
+  <h1>Your boards</h1>
+  <form method="post" action="/sign-out"><output id="me" data-wcs="textContent: me"></output> <button>Sign out</button></form>
+  <p>Connection: <output id="sync" data-wcs="textContent: sync.state"></output></p>
+  <ul id="boards">
+    <template data-wcs="for: boards">
+      <li><a data-wcs="href: .url; textContent: .name"></a> <span class="owner" data-wcs="textContent: .role"></span></li>
+    </template>
+  </ul>
+  <p><label>Memo, for you alone <input id="memo" data-wcs="value#onchange: memo"></label></p>
+  <p id="error" role="alert" data-wcs="textContent: sync.error"></p>
+</body>
+</html>

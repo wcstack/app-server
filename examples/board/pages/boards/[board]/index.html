@@ -8,8 +8,9 @@
   <script type="module" src="/wcs-client.js"></script>
 </head>
 <body>
-  <wcs-state src="./state.js" enable-ssr></wcs-state>
-  <h1>Board</h1>
+  <wcs-state src="/rooms/board/state.js" room="{board}" enable-ssr></wcs-state>
+  <p><a href="/">Your boards</a></p>
+  <h1>Board <span id="name" data-wcs="textContent: board"></span></h1>
   <form method="post" action="/sign-out"><output id="me" data-wcs="textContent: me"></output> <button>Sign out</button></form>
   <p>Connection: <output id="sync" data-wcs="textContent: sync.state"></output></p>
   <p id="error" role="alert" data-wcs="textContent: sync.error"></p>

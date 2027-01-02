@@ -1,7 +1,8 @@
 /** What server.html says. A mistake in it is seen at the start: each thing nobody would read stops it. */
 import { parseFragment } from "parse5";
 import { parseBindTextsForElement } from "@wcstack/state/parser";
-import type { Attrs, Kind } from "./base.js";
+import { amount, type Attrs, type Kind } from "./base.js";
+import { type Rates, USUAL } from "./pace.js";
 
 /** The tags there are. (`tag[url-env]`: with this attribute, it is another one.) A text: why it is not one here. */
 export type Tags = Readonly<Record<string, Kind | string>>;
@@ -22,6 +23,7 @@ export interface Markup {
   /** Only one server runs the app, though what it keeps is in a database that many could share. */
   alone: boolean;
   unsaved: string[];
+  rates: Rates;
   parts: Part[];
   addresses: Addresses;
 }
@@ -41,24 +43,28 @@ export class Addresses {
   }
 }
 
-const wrong = (why: string): never => {
-  throw new Error(`server.html: ${why}`);
-};
-function boundOf(tag: string, text: string): Record<string, string> {
+type Wrong = (why: string) => never;
+function boundOf(tag: string, text: string, wrong: Wrong): Record<string, string> {
   const all = parseBindTextsForElement(text).map((b): [string, string] => {
     if (b.inFilters.length || b.outFilters.length || b.propModifiers.length) wrong(`<${tag} data-wcs="${text}">: filters and modifiers are not read here`);
     return [b.propName, b.statePathName];
   });
   return Object.fromEntries(all);
 }
-export function readMarkup(html: string, components: Tags): Markup {
+/** `file`: what it is called in an error. `site`: the addresses of an app with more of them, where what belongs to a room has the room's own before it. */
+export function readMarkup(html: string, components: Tags, file = "server.html", site?: Addresses): Markup {
+  const here = new Addresses(),
+    addresses = site ?? here;
+  const wrong: Wrong = (why) => {
+    throw new Error(`${file}: ${why}`);
+  };
   const nodes = (parseFragment(html).childNodes as any[]).filter((n) => {
     if (n.nodeName === "#text" && n.value.trim()) wrong(`"${n.value.trim().slice(0, 40)}" is no tag`);
     return n.tagName;
   });
   const own = new Map([
     ["wcs-state", ["src"]],
-    ["wcs-server-access", ["src", "sign-in", "unsaved", "instances"]],
+    ["wcs-server-access", ["src", "sign-in", "unsaved", "instances", "rate", "user-rate"]],
   ]);
   const found: [tag: string, attrs: Attrs][] = [];
   const parts: Part[] = [];
@@ -73,7 +79,7 @@ export function readMarkup(html: string, components: Tags): Markup {
     for (const a of Object.keys(attrs)) if (!names.includes(a)) wrong(`<${tag}> has no "${a}"`);
     if (n.childNodes.some((c: any) => c.tagName)) wrong(`<${tag}> has another tag in it: </${tag}> is missing`);
     if (Kind && !text.trim()) wrong(`<${tag}> has no data-wcs: it is not bound to anything`);
-    if (Kind) parts.push({ tag, attrs, Kind, text, bound: boundOf(tag, text) });
+    if (Kind) parts.push({ tag, attrs, Kind, text, bound: boundOf(tag, text, wrong) });
     else found.push([tag, attrs]);
   }
   const one = (tag: string, what: string): Attrs => {
@@ -83,16 +89,17 @@ export function readMarkup(html: string, components: Tags): Markup {
   const state = one("wcs-state", "the page's own state file"),
     access = one("wcs-server-access", "what can come in, and from whom");
   if (![undefined, "one"].includes(access.instances)) wrong(`<wcs-server-access instances="${access.instances}">: only "one"`);
-  const addresses = new Addresses();
   for (const { tag, attrs, Kind } of parts)
-    if (Kind.attributes.includes("url") && !addresses.add(attrs.url ?? "", !!Kind.door))
+    if (Kind.attributes.includes("url") && !(Kind.door ? here : addresses).add(attrs.url ?? "", !!Kind.door))
       wrong(`<${tag} url="${attrs.url ?? ""}">: an address of its own, like ${Kind.door ? "/files" : "/hooks/orders"}`);
+  const rate = (name: "rate" | "user-rate", usual: number): number => (access[name] === "none" ? 0 : amount(access[name], usual, (why) => wrong(`<wcs-server-access>: ${why} (messages a second), or "none"`), name));
   return {
     state: state.src!,
     access: access.src!,
     signIn: access["sign-in"],
     alone: access.instances === "one",
     unsaved: (access.unsaved ?? "").split(",").map((p) => p.trim()).filter(Boolean),
+    rates: { connection: rate("rate", USUAL.connection), user: rate("user-rate", USUAL.user) },
     parts,
     addresses,
   };

@@ -21,7 +21,7 @@ run(dir, "npm init -y");
 run(dir, "npm pkg set type=module");
 run(dir, `npm install --no-audit --no-fund "./${filename}"`);
 const names = [];
-for (const [, code, name] of readFileSync(join(root, "README.md"), "utf8").replaceAll("\r\n", "\n").matchAll(/```\w+\n((?:<!--|\/\/) ([\w.]+)(?: -->)?\n[^]*?)```/g)) {
+for (const [, code, name] of readFileSync(join(root, "README.md"), "utf8").replaceAll("\r\n", "\n").split("\n## ").find((part) => part.startsWith("Start\n")).matchAll(/```\w+\n((?:<!--|\/\/) ([\w.]+)(?: -->)?\n[^]*?)```/g)) {
   writeFileSync(join(dir, name), code);
   names.push(name);
 }

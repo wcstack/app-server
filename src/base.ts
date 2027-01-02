@@ -32,6 +32,8 @@ export type Linked = Pick<Links, "of" | "end">;
 export interface Cloud {
   /** The one room there is; null: the app has none, or this is the Worker before them. */
   room: string | null;
+  /** ... and how it is known among those of all kinds. */
+  name: string | null;
   /** The files of the app that come with the program. */
   texts: ReadonlyMap<string, string>;
   /** What wrangler.jsonc gives the program under a name. */

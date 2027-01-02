@@ -124,7 +124,7 @@ export class RoomUploads extends Shown implements Keeper {
   }
 }
 const rowOf = ({ id, name, size, at, owner }: Line): Row => ({ id, name, type: typeOf(name), size, at, owner });
-const keyOf = ({ cloud }: Where, id: string): string => `${cloud!.room ?? ONE}/${id}`;
+const keyOf = ({ cloud }: Where, id: string): string => `${cloud!.name ?? ONE}/${id}`;
 const statements = (sql: (text: string) => { all(...a: any[]): any[]; get(...a: any[]): any; run(...a: any[]): unknown }) => ({
   all: sql("SELECT * FROM wcs_upload WHERE url = ? AND due IS NULL"),
   one: sql("SELECT * FROM wcs_upload WHERE id = ? AND url = ?"),
