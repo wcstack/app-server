@@ -8,7 +8,7 @@ import { components } from "./components/index.js";
 import { Links } from "./components/links.js";
 import { filesOf, markOf } from "./files.js";
 import { readMarkup, type Tags } from "./markup.js";
-import { addressOfFile, pageOf } from "./pages.js";
+import { addressOfFile, framed, isDrawn, pageOf } from "./pages.js";
 import { ROOM } from "./place.js";
 
 /** Where it listens: this machine only, unless HOST says so (0.0.0.0 in a container). */
@@ -68,12 +68,25 @@ export function textsOf(dir: string, tags: Tags, html: (text: string) => string)
     rooms.set(kind, text("rooms", kind, "server.html"));
     states.push(`rooms/${kind}/${readMarkup(rooms.get(kind)!, tags, `rooms/${kind}/server.html`).state.replace(/^\.\//, "")}`);
   }
+  const outer = has("app.html") ? text("app.html") : null;
+  let used = outer === null;
+  /** The text of a page, in app.html if it is only what goes there. */
+  const page = (...name: string[]): string => {
+    const own = text("pages", ...name),
+      file = ["pages", ...name].filter(Boolean).join("/"),
+      all = outer === null ? null : framed(outer, own, file);
+    used ||= all !== null;
+    return html(all ?? own);
+  };
   const walk = (at: string): void => {
-    if (has("pages", at, "index.html")) pages.set(at, html(text("pages", at, "index.html")));
+    if (has("pages", at, "index.html")) pages.set(at, page(at, "index.html"));
     for (const d of inDir(join("pages", at))) walk(at ? `${at}/${d}` : d);
   };
   walk("");
   if (!pages.size) throw new Error("pages/: there is no index.html in it");
+  const missing = has("pages", "404.html") ? page("404.html") : undefined;
+  if (missing !== undefined && isDrawn(missing)) throw new Error("pages/404.html: it is sent as it is, and nothing is drawn in it: no data-wcs and no <wcs-state>. If they are those of app.html, write it as a whole page, with its own <body>");
+  if (!used) throw new Error("app.html: no page goes into it: each has a <body> of its own");
   // (what is beside an index.html is sent when that asks for it)
   for (const [at, html] of pages)
     for (const { file } of pageOf(at, html, rooms, `pages/${at ? `${at}/` : ""}index.html`).states) {
@@ -81,7 +94,7 @@ export function textsOf(dir: string, tags: Tags, html: (text: string) => string)
       if (!has(file)) throw new Error(`pages/${at ? `${at}/` : ""}index.html: there is no ${file}`);
       states.push(file);
     }
-  return { server: "", index: "", states, site: { app: "app.js", rooms, pages, ...(has("pages", "404.html") ? { missing: html(text("pages", "404.html")) } : {}) } };
+  return { server: "", index: "", states, site: { app: "app.js", rooms, pages, ...(missing === undefined ? {} : { missing }) } };
 }
 export function optionsOf(dir: string, develop: boolean, client = clientOf(develop)): AppOptions {
   dir = realpathSync(resolve(dir));

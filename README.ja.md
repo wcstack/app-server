@@ -114,6 +114,7 @@ pages/index.html             /
 pages/boards/[board]/        index.html: /boards/red、/boards/blue、…
 pages/desk/                  index.html  state.js(そのページだけの状態。無くてもよい)
 pages/404.html               無い住所に返すページ(無くてもよい)
+app.html                     どのページにも共通する外枠(無くてもよい)
 public/                      これまでと同じ
 ```
 
@@ -176,6 +177,89 @@ export default {
 
 [`examples/board`](examples/board) の `/desk` が、このページです。
 
+## 文書としてのページ
+
+### `<head>` の中のバインド
+
+`<title>` や `<meta>` にも `data-wcs` を書けます。サーバーが値を入れて描くので、検索エンジンや、リンクを貼られたサービスにも届きます。ページが動き出したあとは、状態が変わると `<head>` も変わります。
+
+```html
+<title data-wcs="textContent: heading">Board</title>
+<meta property="og:title" data-wcs="attr.content: heading">
+```
+
+`<head>` では、`{{ }}` と、`for:` や `if:` の一覧と分岐は使えません。`<html>` にも書けません。どれも、始まるときに断ります。
+
+### 共通のレイアウト
+
+`pages/` のあるアプリでは、どのページにも共通する外枠を `app.html` に書き、ページの入る所に `<slot></slot>` を一つ置きます。
+
+```html
+<!-- app.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Boards</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/wcs-client.js"></script>
+</head>
+<body>
+  <nav><a href="/">Your boards</a></nav>
+  <slot></slot>
+</body>
+</html>
+```
+
+```html
+<!-- pages/boards/[board]/index.html -->
+<title data-wcs="textContent: heading">Board</title>
+
+<wcs-state src="/rooms/board/state.js" room="{board}" enable-ssr></wcs-state>
+<h1 data-wcs="textContent: heading"></h1>
+```
+
+- **`<body>` の無いページが `app.html` に入ります。** `<body>` のあるページは、それだけで全体であり、そのまま使います。
+- ページの初めに並ぶ `<title>`、`<meta>`、`<link>`、`<style>`、`<script>` は `<head>` に入ります。`<title>`、`<base>`、canonical の `<link>`、同じ名前の `<meta>` は、ページのものが `app.html` のものに代わります。
+- `app.html` にも `data-wcs` や `<wcs-state mount="…">` を書けます。そのときは、入るページのすべてに、ページの状態(`mount` の無いもの)が要ります。
+- `404.html` も入りますが、描かずに送るので、`app.html` に `data-wcs` や `<wcs-state>` があるなら、`<body>` のある全体として書いてください。
+
+### スクリプトが無くても送れるフォーム
+
+ボタンの名前を `wcs-command` にすると、ブラウザーが自分でフォームを送っても、access.js の `commands` が動きます。スクリプトを切っている人にも、読み込みが終わる前に押した人にも効きます。
+
+```html
+<form method="post" data-wcs="onsubmit#prevent: add">
+  <input name="title" required maxlength="200" data-wcs="value: draft">
+  <button name="wcs-command" value="addCard(title)">Add</button>
+</form>
+<p role="alert" data-wcs="textContent: sync.error"></p>
+```
+
+- `value` は、コマンドの名前と、引数にする欄の名前です。引数は、コマンドの `args` の順に並べます。引数が無ければ `value="clearDone"` です。`mount` のある部屋のコマンドは、`red.addCard(title)` と書きます。
+- 欄の文字は、`args` に書いた型に合わせて読みます。`t.integer` なら数に、`t.flag` ならチェックの有無に、`t.maybe` なら空を null にします。`{ name, kind }` のように項目のある引数 `card` は、欄を `card.name`、`card.kind` と名付けます。キーが数の行なら、`t.id` ではなく `t.integer` を使ってください。
+- **権利は増えません。** `authenticate`、`room`、`allow`、shape の検査は、つながったページから呼ぶときと同じです。フォームから呼べるのは、そのページのフォームに書いてあるコマンドだけです。別のサイトから送られたものは403になります。
+- 済んだら、同じ住所へ303で戻します。読み直しても、二度送ることにはなりません。断られたら、理由を `status` の `error`(上の例では `sync.error`)に入れ、書いた文字を `value:` のバインドの先に残して、ページを描き直します(422)。`status` が無ければ、理由だけを返します。
+- フォームは自分のページに送るので、`action` は書きません。コマンドの名前や欄の書き間違いがあれば、始まりません。
+- スクリプトが動いているときは、`onsubmit#prevent` が受け、ページは読み直されません。書かなければ、いつもブラウザーが送ります。
+- ファイルは、この方法では送れません。
+
+### 戻ったときと、次のページ
+
+- **サインインのあるページは、ブラウザーに残しません(`no-store`)。** サインアウトした後に「戻る」を押しても、前の画面は出ません。代わりに、戻るたびに読み直します。だれのものでもないページ(部屋が無いか、部屋がどれも `authenticate: false` の `mode: "single"`)は `private, no-cache` なので、ブラウザーは離れたときの画面のまま戻り、自分でつなぎ直します。
+- **ページを移ると、書きかけの文字は消えます。** 残したいものは、`sessionStorage` に置いてください。`$connectedCallback` は、サーバーが描くときにも呼ばれます。
+
+  ```js
+  $connectedCallback() {
+    if (typeof document !== "undefined") this.draft = sessionStorage.getItem("draft") ?? this.draft;
+  },
+  keep(event) {                       // <input data-wcs="value: draft; oninput: keep">
+    sessionStorage.setItem("draft", event.target.value);
+  },
+  ```
+
+- ページを移る動きは、CSSに `@view-transition { navigation: auto; }` と書けば付きます。次のページを先に用意させるには、`<script type="speculationrules">{"prerender":[{"where":{"href_matches":"/boards/*"}}]}</script>` と書きます。先に用意されたページは、人が見るまで部屋につながりません。どちらも、できないブラウザーでは普通に移ります。
+
 ## 例
 
 ```bash
@@ -185,7 +269,7 @@ node dist/cli.js dev examples/cart    # http://localhost:3000/
 ```
 
 - [`examples/todo`](examples/todo): 全員で一つの一覧。夜に片付ける時計と、作業を足すwebhook。環境変数 `TODO_HOOK_TOKEN`(送り手が知っている合言葉)が要る。
-- [`examples/board`](examples/board): 3ページのアプリ。署名したクッキーでのサインイン、メンバーと役割のある二つの掲示板、本人だけに見える覚え書き、文章ファイルに置くお知らせ、ファイルの共有。`/desk` は、二つの掲示板と覚え書きを1ページに出す。環境変数 `SESSION_SECRET`(32文字以上)が要る。
+- [`examples/board`](examples/board): 3ページのアプリ。署名したクッキーでのサインイン、共通のレイアウト、スクリプトが無くても送れるフォーム、メンバーと役割のある二つの掲示板、本人だけに見える覚え書き、文章ファイルに置くお知らせ、ファイルの共有。`/desk` は、二つの掲示板と覚え書きを1ページに出す。環境変数 `SESSION_SECRET`(32文字以上)が要る。
 - [`examples/cart`](examples/cart): サインインなし。ブラウザーごとに自分のカートがあり、注文は表に入る。環境変数は要らないが、`COUPON=…` でクーポンが使えるようになる。
 
 ## コマンド
@@ -231,7 +315,7 @@ wcs-app-server worker [dir]  Cloudflare Workersのプログラムを作る
 
 ### ページが書ける速さ
 
-部屋の変更は一つずつ順に行うので、休みなく書き続けるページがあると、ほかの人が待たされます。そこで、接続一つにつき毎秒50通(`rate`)、利用者一人につき全部の接続を合わせて毎秒200通(`user-rate`)までにしています。一度に送れるのは4秒分です。長いものは、16KBごとに一通と数えます。速すぎるものは断らず、順番を待たせます。その間も、ほかの人は先へ進みます。2,000通か8MBを超えて待たせている人は接続を切り、つなぎ直してもらいます。
+部屋の変更は一つずつ順に行うので、休みなく書き続けるページがあると、ほかの人が待たされます。そこで、接続一つにつき毎秒50通(`rate`)、利用者一人につき全部の接続とフォームを合わせて毎秒200通(`user-rate`)までにしています。一度に送れるのは4秒分です。長いものは、16KBごとに一通と数えます。速すぎるものは断らず、順番を待たせます。その間も、ほかの人は先へ進みます。2,000通か8MBを超えて待たせている人は接続を切り、つなぎ直してもらいます。
 
 - `<wcs-server-access rate="20" user-rate="none">`: 数を変える、または限らない。
 - `authenticate: () => ({ user: { id: "guest" } })` なら、全員が一人の利用者です。順番は代わる代わる回りますが、毎秒200通を全員で分けることになります。`user-rate` を変えるか、一人ひとりに別の id を付けてください。
@@ -494,8 +578,8 @@ npx wrangler deploy                  # 先に、サイトの住所を wrangler.j
 
 ## しないこと
 
-- **`<head>` の中のバインドと、共通のレイアウトは、まだありません**([予定](https://github.com/wcstack/app-server/blob/main/docs/roadmap.ja.md))。4つのファイルのアプリのページは `/` の一枚で、`?` より後ろは、ページにも、`room` にも、サーバーが描くときにも届きます(`/?board=home`)。
-- **ページ、`state.js`、`public/` のファイルは圧縮しません。** 圧縮するプロキシかCDNを前に置いてください。`/wcs-client.js` は圧縮して届けます(Brotliで56KB、gzipで64KB。そのままなら180KB)。`index.html` が頼む住所には `start` が中身の印(`?v=…`)を付けるので、ブラウザーは版が変わるまで尋ね直しません。Cloudflare Workersでは印は付かず、圧縮は手前のCloudflareがします。
+- **4つのファイルのアプリに、2枚目のページはありません。** そのアプリのページは `/` の一枚で、`?` より後ろは、ページにも、`room` にも、サーバーが描くときにも届きます(`/?board=home`)。
+- **ページ、`state.js`、`public/` のファイルは圧縮しません。** 圧縮するプロキシかCDNを前に置いてください。`/wcs-client.js` は圧縮して届けます(Brotliで57KB、gzipで65KB。そのままなら184KB)。`index.html` が頼む住所には `start` が中身の印(`?v=…`)を付けるので、ブラウザーは版が変わるまで尋ね直しません。Cloudflare Workersでは印は付かず、圧縮は手前のCloudflareがします。
 - **`mode: "single"` のメモリーを制限しません。** 何かを変えた訪問者は、それぞれ自分の状態をメモリーに持ちます。`examples/cart` では一人あたり約100KBで、いなくなってから30分残ります。同時に1万人分までなので、最大で約1GBを見込んでください。どちらの数も、まだ設定では変えられません。
 - 一つの `data/` に、サーバーは一つです。入れ替えの間だけ、二つが重なってもかまいません。
 - PostgreSQLとバケットは、一台のマシンの上で試しただけです。バケットは、三つのストレージと同じに話すプログラムで確かめました。クラウドではまだ試していません。

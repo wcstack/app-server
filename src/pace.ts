@@ -89,6 +89,17 @@ export class Pace {
     }
     return p;
   }
+  /** For what a user asks without a connection: waits for their turn. False: too much waits already. */
+  async turn(id: unknown, size: number): Promise<boolean> {
+    const p = this.person(id);
+    if (p.messages >= MANY || p.bytes + size > HELD) return false;
+    p.messages++;
+    p.bytes += size;
+    await p.budget.take(1 + Math.floor(size / PIECE));
+    p.messages--;
+    p.bytes -= size;
+    return true;
+  }
   /** `ws` as the app is to hear it. `who`: the id of its user, when it is known; null: nobody, who is let go anyway. */
   of(ws: WebSocketLike | Socket, who: Promise<unknown>): Socket {
     const from = ws instanceof Socket ? ws : fromWebSocket(ws),
