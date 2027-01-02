@@ -8,7 +8,7 @@ import { printSql } from "../src/open.js";
 import { begin, q, schema, URL_ } from "./database.js";
 import { ACCESS, ALONE, dial, endAll, fails, files, type Files, get, item, nap, type Page, quiet, request, RULES, SQLITE, start, STATE, until } from "./support.js";
 
-const PG = SQLITE.replaceAll("wcs-server-sqlite", "wcs-server-postgres").replace('path="./data/app.db"', 'url-env="TEST_DB"'),
+const PG = SQLITE.replaceAll("wcs-server-sqlite", "wcs-server-postgres").replace('path="./data/app.db"', 'database-env="TEST_DB"'),
   // (title は、どこにも保存しない: 1台だけのアプリ)
   ONE = RULES.replace("src=\"./access.js\"", 'src="./access.js" instances="one"'),
   // (何台でも)
@@ -395,8 +395,8 @@ describe.skipIf(!URL_)("データベースのあるアプリは、何台でも�
   });
 });
 
-describe.skipIf(!URL_)("<wcs-server-session url-env>", () => {
-  const SESSION = `<wcs-server-session url-env="TEST_DB" table="kept" days="1" data-wcs="value: cart"></wcs-server-session>`,
+describe.skipIf(!URL_)("<wcs-server-session database-env>", () => {
+  const SESSION = `<wcs-server-session database-env="TEST_DB" table="kept" days="1" data-wcs="value: cart"></wcs-server-session>`,
     single: Files = {
       "server.html": MANY + SESSION,
       "state.js": `export default { $remote: { paths: ["cart"] }, title: "", cart: { n: 0, text: "" } };`,

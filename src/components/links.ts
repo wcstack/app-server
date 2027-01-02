@@ -205,7 +205,7 @@ export class Links {
   private readonly all = new Map<string, Link>();
   constructor(private readonly beat = 10_000) {}
   of(env: string | undefined, no: (why: string) => never): Link {
-    if (!env || !NAME.test(env)) return no("url-env= is the name of a variable, which has the address");
+    if (!env || !NAME.test(env)) return no("database-env= is the name of a variable, which has the address");
     const known = this.all.get(env);
     if (known) return known;
     const url = process.env[env];

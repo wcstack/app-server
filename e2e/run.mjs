@@ -541,7 +541,7 @@ async function bucket(runtime) {
     server = new Server(runtime, "board", { SESSION_SECRET, DATABASE_URL: url, FILES_BUCKET: `s3://bucket/e2e/${process.pid}/${runtime}?region=us-east-1&endpoint=${process.env.S3_AT}` }, "bucket"),
     from = Date.now();
   try {
-    change(join(server.dir, "rooms/board"), ['src="./access.js"', 'src="./access.js" instances="one"'], ['path="./data/{room}/files"', 'bucket-env="FILES_BUCKET" url-env="DATABASE_URL" table="file"']);
+    change(join(server.dir, "rooms/board"), ['src="./access.js"', 'src="./access.js" instances="one"'], ['path="./data/{room}/files"', 'bucket-env="FILES_BUCKET" database-env="DATABASE_URL" table="file"']);
     assert.deepEqual(await apps.board(server), []);
     assert.equal(await server.stop(), 0);
     assert.doesNotMatch(server.said, /Error|postgres(ql)?:|s3:/);
@@ -560,7 +560,7 @@ async function many() {
     from = Date.now(),
     servers = [0, 1, 2].map((i) => new Server(runtimes[i % runtimes.length], "cart", { COUPON: "", DATABASE_URL: url }, `cart-${i}`));
   try {
-    for (const { dir } of servers) change(dir, ['path="./data/session.db"', 'url-env="DATABASE_URL" table="cart_session"'], ["wcs-server-sqlite", "wcs-server-postgres"], ['path="./data/orders.db"', 'url-env="DATABASE_URL"']);
+    for (const { dir } of servers) change(dir, ['path="./data/session.db"', 'database-env="DATABASE_URL" table="cart_session"'], ["wcs-server-sqlite", "wcs-server-postgres"], ['path="./data/orders.db"', 'database-env="DATABASE_URL"']);
     // the tables are the user's to make: `start` says what is missing, `sql` prints it
     const no = servers[0].run("start");
     assert.notEqual(no.code, 0);

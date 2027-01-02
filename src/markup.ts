@@ -4,7 +4,7 @@ import { parseBindTextsForElement } from "@wcstack/state/parser";
 import { amount, type Attrs, type Kind } from "./base.js";
 import { type Rates, USUAL } from "./pace.js";
 
-/** The tags there are. (`tag[url-env]`: with this attribute, it is another one.) A text: why it is not one here. */
+/** The tags there are. (`tag[database-env]`: with this attribute, it is another one.) A text: why it is not one here. */
 export type Tags = Readonly<Record<string, Kind | string>>;
 export interface Part {
   tag: string;
@@ -71,6 +71,7 @@ export function readMarkup(html: string, components: Tags, file = "server.html",
   for (const n of nodes) {
     const tag: string = n.tagName;
     const { "data-wcs": text = "", ...attrs } = Object.fromEntries(n.attrs.map((a: any) => [a.name, a.value])) as Attrs;
+    if (tag.startsWith("wcs-server-") && attrs["url-env"] !== undefined) wrong(`<${tag} url-env>: since 0.9 it is called database-env`);
     const as = Object.keys(attrs).map((a) => `${tag}[${a}]`).find((k) => Object.hasOwn(components, k)) ?? tag,
       its = Object.hasOwn(components, as) ? components[as] : undefined,
       Kind = typeof its === "string" ? wrong(`<${tag}>: ${its}`) : its,

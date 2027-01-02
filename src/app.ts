@@ -338,7 +338,7 @@ const addressOfState = (kind: string, { state }: Markup): string => new URL(stat
 const fileOf = ({ kind }: Said): string => `${kind === null ? "" : `rooms/${kind}/`}server.html`;
 /** With what it keeps in a database several servers may run an app: what only one of them has would be another thing on each. */
 function several(kinds: Said[], { dir, data }: AppOptions): void {
-  if (kinds.some((k) => k.markup.alone) || !kinds.some((k) => k.markup.parts.some((p) => p.attrs["url-env"] !== undefined))) return;
+  if (kinds.some((k) => k.markup.alone) || !kinds.some((k) => k.markup.parts.some((p) => p.attrs["database-env"] !== undefined))) return;
   for (const k of kinds) {
     const other = (what: string, instead: string): never => {
       throw new Error(`${fileOf(k)}: ${what}: several servers may run an app with a database, and each would have its own. ${instead}, or say <wcs-server-access instances="one">`);
@@ -361,13 +361,13 @@ function apart(kinds: Said[]): void {
         // (rows of all rooms are asked for with a word of their own: `shared`, or there is one room only)
         whole = (s: Said, x: typeof a): boolean => x.shared !== undefined || (s.alone && x["room-column"] === undefined),
         file = a.path !== undefined && b.path !== undefined && overlap(a.path, b.path),
-        base = file || (a["url-env"] !== undefined && a["url-env"] === b["url-env"]),
+        base = file || (a["database-env"] !== undefined && a["database-env"] === b["database-env"]),
         same =
           a.table !== undefined && b.table !== undefined
             ? base && a.table.toLowerCase() === b.table.toLowerCase() && !whole(k, a) && !whole(other, b)
             : file && (a.readonly === undefined || b.readonly === undefined);
       if (same)
-        throw new Error(`${fileOf(k)}: <${p.tag}> and ${fileOf(other)}: <${q.tag}> keep what they have in one place (${a.path ?? a["url-env"]}${a.table ? `, ${a.table}` : ""}): rooms of two kinds would have each other's`);
+        throw new Error(`${fileOf(k)}: <${p.tag}> and ${fileOf(other)}: <${q.tag}> keep what they have in one place (${a.path ?? a["database-env"]}${a.table ? `, ${a.table}` : ""}): rooms of two kinds would have each other's`);
     }
 }
 /** The SQL that the tables of server.html still need, file by file (`wcs-app-server sql`). */
@@ -376,7 +376,7 @@ export async function sqlOf(options: AppOptions): Promise<{ at: string; sql: str
   try {
     const { kinds } = await read(options, links),
       all: { at: string; sql: string[] }[] = [];
-    for (const { markup, where } of kinds) for (const p of markup.parts) if (p.Kind.sql) all.push({ at: p.attrs.path ?? p.attrs["url-env"]!, sql: await p.Kind.sql(p.attrs, where(p)) });
+    for (const { markup, where } of kinds) for (const p of markup.parts) if (p.Kind.sql) all.push({ at: p.attrs.path ?? p.attrs["database-env"]!, sql: await p.Kind.sql(p.attrs, where(p)) });
     return all;
   } finally {
     await links.end();

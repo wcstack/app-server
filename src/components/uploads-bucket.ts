@@ -33,12 +33,12 @@ const field = (maybe: boolean, ...kinds: string[]): Field => ({ kinds, maybe });
 const kept = ({ id, name, size, at, owner }: Row): object => ({ id, name, size, at, owner });
 
 /**
- * `<wcs-server-uploads bucket-env url-env table url accept max max-files max-total>`: as with `path`, for an app that several servers run.
+ * `<wcs-server-uploads bucket-env database-env table url accept max max-files max-total>`: as with `path`, for an app that several servers run.
  * The list is a table, the content an object in a bucket. The server hands the content through: it looks each time who it is, and the
  * bucket is open to nobody else.
  */
 export class BucketUploads extends Shown implements Keeper {
-  static readonly attributes = ["bucket-env", "url-env", "table", "url", "accept", "max", "max-files", "max-total"];
+  static readonly attributes = ["bucket-env", "database-env", "table", "url", "accept", "max", "max-files", "max-total"];
   static readonly tables = { files: { save: "save", ordered: true } };
   static check(attrs: Attrs, where: Where): Options {
     const { table = "", "max-files": count } = attrs;
@@ -51,7 +51,7 @@ export class BucketUploads extends Shown implements Keeper {
     const owner = where.fields.get("owner")?.kinds ?? [];
     if (owner.length !== 1) no("owner is t.text(…) or t.integer() in access.shape: a column holds one of them");
     const inner: Attrs = {
-      "url-env": attrs["url-env"],
+      "database-env": attrs["database-env"],
       table,
       columns: `id text not null references "${table}_content" (id), name text not null, size integer not null, at integer not null, owner ${owner[0]}`,
       ...(where.room === null ? {} : { "room-column": "room" }),

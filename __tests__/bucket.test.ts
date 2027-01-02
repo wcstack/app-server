@@ -247,7 +247,7 @@ describe("バケットの互換サーバー", () => {
   });
 });
 
-const TAG = `<wcs-server-uploads bucket-env="BUCKET" url-env="TEST_DB" table="file" url="/files" accept=".png,.txt" max="1000" max-files="3" max-total="2500" data-wcs="files: files"></wcs-server-uploads>`,
+const TAG = `<wcs-server-uploads bucket-env="BUCKET" database-env="TEST_DB" table="file" url="/files" accept=".png,.txt" max="1000" max-files="3" max-total="2500" data-wcs="files: files"></wcs-server-uploads>`,
   ACCESS = `const user = (req) => /user=(\\w+)/.exec(req.headers.get("cookie") ?? "")?.[1];
 export default {
   authenticate: (req) => (user(req) ? { user: { id: user(req) } } : null),
@@ -418,7 +418,7 @@ describe.skipIf(!URL_)("<wcs-server-uploads bucket-env>", () => {
   it("ほかの保存先が断ったら、消したファイルも戻る", async () => {
     await ready();
     const dir = app({
-        "server.html": `<wcs-state src="./state.js"></wcs-state><wcs-server-access src="./access.js"></wcs-server-access>${TAG}<wcs-server-postgres url-env="TEST_DB" table="log" room-column="room" columns="id text, text text check(text <> 'no')" data-wcs="rows: log"></wcs-server-postgres>`,
+        "server.html": `<wcs-state src="./state.js"></wcs-state><wcs-server-access src="./access.js"></wcs-server-access>${TAG}<wcs-server-postgres database-env="TEST_DB" table="log" room-column="room" columns="id text, text text check(text <> 'no')" data-wcs="rows: log"></wcs-server-postgres>`,
         "state.js": `export default { $remote: { paths: ["files", "log"] }, $listKeys: { files: "id", log: "id" }, title: "", files: [], log: [] };`,
         "access.js": ACCESS.replace("shape: (t) => ({", "shape: (t) => ({ log: t.list({ id: t.text(), text: t.text() }),").replace("write: {", 'write: { log: true, '),
       }),
@@ -453,7 +453,7 @@ describe.skipIf(!URL_)("<wcs-server-uploads bucket-env>", () => {
     await ready();
     const why = (from: string, to: string, more: Files = {}): Promise<string> => fails(() => start(app({ "server.html": `<wcs-state src="./state.js"></wcs-state><wcs-server-access src="./access.js"></wcs-server-access>${TAG.replace(from, to)}`, ...more })));
     expect(await why('table="file"', "")).toMatch(/table= is a name/);
-    expect(await why(' url-env="TEST_DB"', "")).toMatch(/url-env= is the name of a variable/);
+    expect(await why(' database-env="TEST_DB"', "")).toMatch(/database-env= is the name of a variable/);
     expect(await why('"BUCKET"', '"NO_BUCKET"')).toMatch(/NO_BUCKET: the environment has none/);
     expect(await why('"1000"', '"99999999"')).toMatch(/max is \d+ at most/);
     for (const [from, to] of [["t.maybe(t.text(64))", "t.maybe(t.id())"], [", owner: t.maybe(t.text(64))", ""]] as const) expect(await why("", "", { "access.js": ACCESS.replace(from, to) })).toMatch(/a column holds one of them/);

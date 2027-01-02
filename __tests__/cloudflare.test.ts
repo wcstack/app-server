@@ -514,7 +514,7 @@ describe("使えない書きかた", () => {
     expect(await no(table("shared"))).toContain("each room has a database of its own");
     expect(await no(table('room-column="room"', "wcs_file"))).toContain("another name");
     expect(await no(TABLE.replace("./data/app.db", "../app.db"))).toContain("a path in ./data/");
-    expect(await no(`<wcs-server-postgres url-env="DB" table="item" columns="id text" data-wcs="rows: items"></wcs-server-postgres>`)).toContain("not at Cloudflare");
+    expect(await no(`<wcs-server-postgres database-env="DB" table="item" columns="id text" data-wcs="rows: items"></wcs-server-postgres>`)).toContain("not at Cloudflare");
     expect(await no(`<wcs-server-directory path="./m" url="/m" data-wcs="files: items"></wcs-server-directory>`)).toContain("no directory");
     expect(await no(`<wcs-server-uploads path="./data/m" url="/m" data-wcs="files: items"></wcs-server-uploads>`)).toContain("bucket-env");
     expect(await no(`<wcs-server-uploads bucket-env="DB" url="/m" accept=".txt" data-wcs="files: items"></wcs-server-uploads>`)).toContain("R2 binding");

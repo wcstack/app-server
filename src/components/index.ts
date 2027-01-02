@@ -11,12 +11,12 @@ import { Uploads } from "./uploads.js";
 import { BucketUploads } from "./uploads-bucket.js";
 import { Webhook } from "./webhook.js";
 
-/** The tags of server.html. (`[url-env]`: with this attribute, it is another one.) */
+/** The tags of server.html. (`[database-env]`: with this attribute, it is another one.) */
 export const components: Readonly<Record<string, Kind>> = {
   "wcs-server-sqlite": Sqlite,
   "wcs-server-postgres": Postgres,
   "wcs-server-session": Session,
-  "wcs-server-session[url-env]": PostgresSession,
+  "wcs-server-session[database-env]": PostgresSession,
   "wcs-server-file": File,
   "wcs-server-directory": Directory,
   "wcs-server-uploads": Uploads,

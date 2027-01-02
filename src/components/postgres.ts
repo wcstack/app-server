@@ -87,11 +87,11 @@ function jointOf(link: Link): Joint {
 }
 
 /**
- * `<wcs-server-postgres url-env table key columns index room-column shared>`: `<wcs-server-sqlite>` for an app that several servers run.
+ * `<wcs-server-postgres database-env table key columns index room-column shared>`: `<wcs-server-sqlite>` for an app that several servers run.
  * What one of them saves the others hear of at once.
  */
 export class Postgres extends Shared {
-  static readonly attributes = ["url-env", "table", "key", "columns", "index", "room-column", "shared"];
+  static readonly attributes = ["database-env", "table", "key", "columns", "index", "room-column", "shared"];
   static readonly wcBindable = declare(["rows"], ["rows"]);
   // (`ordered`: where a row is is the database's to say, for all servers alike)
   static readonly tables = { rows: { find: "find", get: "get", save: "save", together: "joint", ordered: true } };
@@ -111,7 +111,7 @@ export class Postgres extends Shared {
       if (c.type.toLowerCase() === "integer" && where.fields.get(c.name)?.kinds.includes("number")) no(`"${c.name}" is integer, and access.shape says number: real`);
     }
     holding(spec, where.fields, no);
-    const link = where.links.of(attrs["url-env"], no);
+    const link = where.links.of(attrs["database-env"], no);
     return { ...spec, link, found: link.found(table), no };
   }
   static async sql(attrs: Attrs, where: Where): Promise<string[]> {
