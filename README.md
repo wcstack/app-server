@@ -440,10 +440,10 @@ export default defineState({
 ```bash
 npm install -D typescript@5 @types/node @wcstack/typescript @wcstack/lint
 npx tsc --noEmit --allowJs --checkJs --strict --noImplicitAny false --skipLibCheck --module nodenext --target esnext state.js access.js
-npx wcs-schema emit state.js && npx wcs-validate index.html
+npx wcs-schema emit state.js && npx wcs-validate --strict index.html
 ```
 
-- `tsc` finds `title` misspelt in state.js, and `wcs-validate` finds it in index.html. `wcs-schema` writes what it needs into `wcstack.manifest.json`: run it again when the shape changes (`wcs-schema check` says so). It has to be 5.6 or later.
+- `tsc` finds `title` misspelt in state.js, and `wcs-validate` finds it in index.html. `wcs-schema` writes what it needs into `wcstack.manifest.json`: run it again when the shape changes (`wcs-schema check` says so). Both have to be 5.7 or later. In an app with `pages/`, tell it where the site is: `npx wcs-validate --strict --root=. pages/index.html`.
 - `@satisfies` has to stand before a `const`. Before `export default {` TypeScript passes over it and says nothing, and `Data` knows no type then.
 - `defineState` returns what it is given. Its type is what `this` has: the keys of the state, `$getAll` and the others, and the paths in brackets. state.js can import nothing, so the function is written there and only the type comes from the package. Keep its name: `wcs-schema` and `wcs-validate` look for it.
 - In a getter, `this` is checked where the getter says what it returns: `/** @returns {number} */`.

@@ -440,10 +440,10 @@ export default defineState({
 ```bash
 npm install -D typescript@5 @types/node @wcstack/typescript @wcstack/lint
 npx tsc --noEmit --allowJs --checkJs --strict --noImplicitAny false --skipLibCheck --module nodenext --target esnext state.js access.js
-npx wcs-schema emit state.js && npx wcs-validate index.html
+npx wcs-schema emit state.js && npx wcs-validate --strict index.html
 ```
 
-- `title` の書き間違いは、state.js では `tsc` が、index.html では `wcs-validate` が見つけます。`wcs-validate` が使う `wcstack.manifest.json` は、`wcs-schema` が書きます。shape を変えたら作り直してください(`wcs-schema check` が教えます)。`@wcstack/typescript` は5.6以降が要ります。
+- `title` の書き間違いは、state.js では `tsc` が、index.html では `wcs-validate` が見つけます。`wcs-validate` が使う `wcstack.manifest.json` は、`wcs-schema` が書きます。shape を変えたら作り直してください(`wcs-schema check` が教えます)。`@wcstack/typescript`と`@wcstack/lint`は5.7以降が要ります。`pages/`のあるアプリでは、サイトの場所も渡します: `npx wcs-validate --strict --root=. pages/index.html`。
 - `@satisfies` は `const` の前に書きます。`export default {` の前に書くと、TypeScriptは何も言わずに読み飛ばし、`Data` の型が分からなくなります。
 - `defineState` は、渡されたものを返すだけの関数です。その型が、`this` に型を付けます。state のキー、`$getAll` など、`this["items.*.title"]` のような角かっこの中のパスが対象です。state.js は何も import できないので、関数はファイルに書き、型だけをパッケージから借ります。`wcs-schema` と `wcs-validate` がこの名前を探すので、名前は変えないでください。
 - getter の中の `this` は、戻り値の型を書くと検査されます(`/** @returns {number} */`)。

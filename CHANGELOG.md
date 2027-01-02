@@ -12,7 +12,7 @@
 - `authenticate` is called once for all connections of one browser when they are looked at again, and app.js's once for each page that is drawn. app.js's is no longer told the `room` in the address of its request.
 - In an app with `pages/`, `./….js` in `<wcs-state src>` is the file beside the page. It was an address in `public/`: write that as `/….js`.
 - `examples/board`: `/desk`, two boards and a memo on one page.
-- wcstack 5.7.0, for the page and the server.
+- wcstack 5.7.0, for the page and the server. `wcs-validate --strict` of `@wcstack/lint` 5.7 reads the `server.html` beside a page, and passes on an app like these.
 
 ## 0.4.0
 
